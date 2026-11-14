@@ -318,16 +318,30 @@ body {
  * large and huge give a thumb room, set in Settings.
  */
 :root[data-tap='large'] {
+	--tap-row: 38px;
 	--tap: 52px;
 	/* The composer and header share a row with other things, so they step up less. */
 	--tap-compact: 44px;
 }
 :root[data-tap='huge'] {
+	--tap-row: 48px;
 	--tap: 68px;
 	--tap-compact: 56px;
 }
 .tap {
 	min-height: var(--tap, 0px);
+}
+.tap-sq {
+	min-height: var(--tap, 0px);
+	min-width: var(--tap, 0px);
+}
+/* Rows in the side list: a step under the compact size, or the list gets very long. */
+.tap-r {
+	min-height: var(--tap-row, 0px);
+}
+.tap-r-sq {
+	min-height: var(--tap-row, 0px);
+	min-width: var(--tap-row, 0px);
 }
 .tap-c {
 	min-height: var(--tap-compact, 0px);

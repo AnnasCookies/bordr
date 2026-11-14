@@ -29,7 +29,7 @@
 	<div class="flex gap-0.5 rounded-[9px] bg-chip p-[3px]" role="group" aria-label={label}>
 		{#each options as option (option.v)}
 			<button
-				class="min-h-9 flex-1 rounded-[7px] px-2 text-[13px] {value === option.v
+				class="tap-c min-h-9 flex-1 rounded-[7px] px-2 text-[13px] {value === option.v
 					? 'bg-card text-ink shadow-[0_1px_2px_rgba(0,0,0,.08)]'
 					: 'text-muted'}"
 				aria-pressed={value === option.v}

@@ -495,3 +495,29 @@ export function spaceHue(name: string): number {
 export function spaceInitial(name: string): string {
 	return [...name].find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? '·';
 }
+
+/**
+ * A family cut down to the members you want, with the tree marks redone: who is
+ * last under its parent and how many each one still has below it. The root is
+ * always kept.
+ */
+export function trimFamily<T extends FamilyPane>(
+	members: AgentFamily<T>['members'],
+	keep: (member: AgentFamily<T>['members'][number]) => boolean
+): AgentFamily<T>['members'] {
+	const kept = members.filter((m, i) => i === 0 || keep(m));
+	return kept.map((m, i) => {
+		let kids = 0;
+		let last = true;
+		for (let j = i + 1; j < kept.length && kept[j].depth > m.depth; j++)
+			if (kept[j].depth === m.depth + 1) kids++;
+		for (let j = i + 1; j < kept.length; j++) {
+			if (kept[j].depth < m.depth) break;
+			if (kept[j].depth === m.depth) {
+				last = false;
+				break;
+			}
+		}
+		return { ...m, kids, last };
+	});
+}

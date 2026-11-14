@@ -56,7 +56,7 @@
 			href={tab.href}
 			aria-current={active ? 'page' : undefined}
 			aria-label={tab.label}
-			class="flex min-h-11 flex-col items-center justify-center gap-0.5 {active
+			class="tap-c flex min-h-11 flex-col items-center justify-center gap-0.5 {active
 				? 'font-medium text-ink'
 				: 'text-faint'}"
 		>

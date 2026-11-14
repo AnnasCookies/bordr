@@ -164,3 +164,35 @@ describe('tap size', () => {
 		expect(normalisePrefs({ tapSize: 7 }).tapSize).toBe('normal');
 	});
 });
+
+describe('view settings', () => {
+	it('start as they were: both lists, normal rows, agents nested, cards', () => {
+		const p = normalisePrefs(null);
+		expect([p.treeShow, p.treeDetail, p.treeKids, p.showShells, p.homeView]).toEqual([
+			'both',
+			'normal',
+			'nested',
+			true,
+			'cards'
+		]);
+	});
+
+	it('keep a valid choice and fall back on one it does not know', () => {
+		const p = normalisePrefs({
+			treeShow: 'agents',
+			treeDetail: 'compact',
+			treeKids: 'flat',
+			showShells: false,
+			homeView: 'rows'
+		});
+		expect([p.treeShow, p.treeDetail, p.treeKids, p.showShells, p.homeView]).toEqual([
+			'agents',
+			'compact',
+			'flat',
+			false,
+			'rows'
+		]);
+		const bad = normalisePrefs({ treeShow: 'none', treeKids: 3, homeView: 'grid' });
+		expect([bad.treeShow, bad.treeKids, bad.homeView]).toEqual(['both', 'nested', 'cards']);
+	});
+});

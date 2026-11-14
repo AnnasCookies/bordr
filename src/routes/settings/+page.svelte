@@ -37,6 +37,10 @@
 		GradientEnd,
 		StatusIndicators,
 		TapSize,
+		HomeView,
+		TreeShow,
+		TreeDetail,
+		TreeKids,
 		HarnessAccent,
 		StatusPosition,
 		ToolDetail,
@@ -1104,6 +1108,19 @@
 							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
 						>
 							<SettingRow
+								label="Home view"
+								value={prefs.value.homeView}
+								options={[
+									{ v: 'cards' as HomeView, l: 'Cards' },
+									{ v: 'rows' as HomeView, l: 'Compact rows' }
+								]}
+								onchange={(v) => prefs.set('homeView', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Cards show each agent in full. Compact rows give each a line, like Herdr's own list,
+								so far more fit on a phone. A question waiting on you is always a full card.
+							</p>
+							<SettingRow
 								label="Group by"
 								value={prefs.value.groupBy}
 								options={[
@@ -1373,6 +1390,48 @@
 						<div
 							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
 						>
+							<SettingRow
+								label="Side panel shows"
+								value={prefs.value.treeShow}
+								options={[
+									{ v: 'both' as TreeShow, l: 'Both' },
+									{ v: 'spaces' as TreeShow, l: 'Spaces' },
+									{ v: 'agents' as TreeShow, l: 'Agents' }
+								]}
+								onchange={(v) => prefs.set('treeShow', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Hide the list you do not use and the other gets the whole panel.
+							</p>
+							<SettingRow
+								label="Side panel rows"
+								value={prefs.value.treeDetail}
+								options={[
+									{ v: 'normal' as TreeDetail, l: 'Normal' },
+									{ v: 'compact' as TreeDetail, l: 'Compact' }
+								]}
+								onchange={(v) => prefs.set('treeDetail', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Compact is one line an agent, as Herdr draws it. Normal adds a line saying what the
+								agent is doing.
+							</p>
+							<SettingRow
+								label="Agents an agent started"
+								value={prefs.value.treeKids}
+								options={[
+									{ v: 'nested' as TreeKids, l: 'Under it' },
+									{ v: 'flat' as TreeKids, l: 'Mixed in' },
+									{ v: 'hidden' as TreeKids, l: 'Hidden' }
+								]}
+								onchange={(v) => prefs.set('treeKids', v)}
+							/>
+							<ToggleRow
+								label="Show shells they started"
+								hint="The plain terminals an agent opened, like a CI watcher, under it. Only when agents are shown under it."
+								checked={prefs.value.showShells}
+								onchange={(v) => prefs.set('showShells', v)}
+							/>
 							<ToggleRow
 								label="Split panes"
 								hint="Draw a tab as the split herdr actually has, with the pane you are in holding its transcript and composer. Desktop widths only."

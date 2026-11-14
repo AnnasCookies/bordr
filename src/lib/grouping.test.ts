@@ -9,6 +9,7 @@ import {
 	isDirty,
 	nestWorktrees,
 	nestAgents,
+	trimFamily,
 	familyStatus,
 	SECTION_LABEL,
 	spaceHue,
@@ -568,5 +569,32 @@ describe('partitionAgents with sub-agents', () => {
 	it('leaves agents with no parent link exactly as before', () => {
 		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
 		expect(groups.every((g) => g.kids === undefined)).toBe(true);
+	});
+});
+
+describe('trimFamily', () => {
+	const pane = (paneId: string, hasAgent: boolean, parentPaneId?: string) => ({
+		paneId,
+		hasAgent,
+		parentPaneId
+	});
+	const family = nestAgents([
+		pane('p', true),
+		pane('a1', true, 'p'),
+		pane('sh', false, 'p'),
+		pane('a2', true, 'p')
+	])[0].members;
+
+	it('drops what you ask and redoes the marks, so the tree line still ends on the last row', () => {
+		const trimmed = trimFamily(family, (m) => m.pane.hasAgent !== false);
+		expect(trimmed.map((m) => m.pane.paneId)).toEqual(['p', 'a1', 'a2']);
+		expect(trimmed.map((m) => m.last)).toEqual([true, false, true]);
+		expect(trimmed[0].kids).toBe(2);
+	});
+
+	it('keeps the root even if told to drop everything, with no kids', () => {
+		const trimmed = trimFamily(family, () => false);
+		expect(trimmed.map((m) => m.pane.paneId)).toEqual(['p']);
+		expect(trimmed[0].kids).toBe(0);
 	});
 });

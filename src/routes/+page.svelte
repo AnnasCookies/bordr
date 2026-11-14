@@ -27,6 +27,7 @@
 		type PendingTicks
 	} from '#lib/optimistic-ticks.js';
 	import ChildRow from '#lib/components/child-row.svelte';
+	import AgentCompactRow from '#lib/components/agent-compact-row.svelte';
 	import ConnectionBanner from '#lib/components/connection-banner.svelte';
 	import InstallPrompt from '#lib/components/install-prompt.svelte';
 	import AppHeader from '#lib/components/app-header.svelte';
@@ -335,7 +336,7 @@
 	{#snippet listActions()}
 		{#if screen.wide}
 			<button
-				class="flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
+				class="tap-c flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
 				onclick={() => (showNew = true)}
 			>
 				<Icon name="plus" size={16} /> New
@@ -357,7 +358,7 @@
 				here you cannot verify by tapping it to see what happens.
 			-->
 			<button
-				class="flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
+				class="tap-c-sq flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
 					? 'bg-done-bg text-done'
 					: 'text-faint active:bg-chip'}"
 				aria-label={pushState === 'on' ? 'Disable notifications' : 'Enable notifications'}
@@ -513,8 +514,8 @@
 								>
 									{#each GROUP_CHIPS as chip (chip.v)}
 										<button
-											class="min-h-9 rounded-md px-2 text-[11.5px] transition-colors {prefs.value
-												.groupBy === chip.v
+											class="tap-c min-h-9 rounded-md px-2 text-[11.5px] transition-colors {prefs
+												.value.groupBy === chip.v
 												? 'bg-chip text-ink shadow-sm'
 												: 'text-muted hover:text-ink'}"
 											aria-pressed={prefs.value.groupBy === chip.v}
@@ -543,7 +544,7 @@
 							{hidden} hidden</span
 						>
 						<button
-							class="shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
+							class="tap-c shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
 							onclick={() => prefs.set('listFilter', null)}>Show all</button
 						>
 					</div>
@@ -705,10 +706,23 @@
 							{/if}
 						</div>
 					{/if}
-					<ul class="grid grid-cols-1 gap-1.5 lg:grid-cols-2">
+					<ul
+						class={prefs.value.homeView === 'rows'
+							? 'flex flex-col'
+							: 'grid grid-cols-1 gap-1.5 lg:grid-cols-2'}
+					>
 						{#each group.agents as agent (agent.paneId)}
 							<li class="min-w-0">
-								<AgentRow {agent} unread={unread(agent)} preview={previewOf(agent)} {query} />
+								{#if prefs.value.homeView === 'rows'}
+									<AgentCompactRow
+										{agent}
+										unread={unread(agent)}
+										preview={previewOf(agent)}
+										{query}
+									/>
+								{:else}
+									<AgentRow {agent} unread={unread(agent)} preview={previewOf(agent)} {query} />
+								{/if}
 								{#each group.kids?.[agent.paneId] ?? [] as kid (kid.agent.paneId)}
 									<ChildRow agent={kid.agent} depth={kid.depth} last={kid.last} />
 								{/each}
@@ -772,7 +786,7 @@
 		style="bottom: calc(env(safe-area-inset-bottom) + 4.5rem)"
 	>
 		<button
-			class="pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
+			class="tap-sq pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
 			aria-label="New agent"
 			onclick={() => (showNew = true)}
 		>

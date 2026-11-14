@@ -96,13 +96,13 @@
 			-->
 			<a
 				href={backHref}
-				class="flex w-8 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[20px] leading-none text-muted"
+				class="tap-c-sq flex w-8 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[20px] leading-none text-muted"
 				aria-label={backLabel ?? 'Back to agents'}>&#x2190;</a
 			>
 		{/if}
 		{#if showMenu}
 			<button
-				class="flex w-10 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[26px] leading-none text-muted"
+				class="tap-c-sq flex w-10 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[26px] leading-none text-muted"
 				aria-label={menuLabel}
 				aria-expanded={menuExpanded}
 				onclick={onmenu}>☰</button

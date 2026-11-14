@@ -16,7 +16,7 @@
 
 <a
 	href={resolve('/a/[pane]', { pane: agent.paneId })}
-	class="relative flex items-center gap-2 rounded-lg py-1.5 pr-3 transition-colors hover:bg-chip/60"
+	class="tap-r relative flex items-center gap-2 rounded-lg py-1.5 pr-3 transition-colors hover:bg-chip/60"
 	style="padding-left:{18 + depth * 16}px"
 >
 	<span

@@ -101,6 +101,16 @@ export type StatusIndicators = 'dot' | 'symbol' | 'text';
 /** How large the answer buttons are: normal, thumb-sized, or as big as a thumb pad. */
 export type TapSize = 'normal' | 'large' | 'huge';
 
+/** The home list: a card per agent, or a line per agent like Herdr's list. */
+export type HomeView = 'cards' | 'rows';
+
+/** The side list: both sections, or just one with the whole panel. */
+export type TreeShow = 'both' | 'spaces' | 'agents';
+/** A row's detail: compact is one line, normal adds what the agent is doing. */
+export type TreeDetail = 'normal' | 'compact';
+/** Agents an agent started: under it, mixed in at the top, or left out. */
+export type TreeKids = 'nested' | 'flat' | 'hidden';
+
 /**
  * Where a harness's own colour lands on its bubble.
  *
@@ -194,6 +204,13 @@ export interface Prefs {
 	statusIndicators: StatusIndicators;
 	/** The least height of an answer option or button, so a thumb can hit it. */
 	tapSize: TapSize;
+	/** Which sections of the side list are shown. */
+	treeShow: TreeShow;
+	homeView: HomeView;
+	treeDetail: TreeDetail;
+	treeKids: TreeKids;
+	/** Show the plain shells an agent started (`>_ ci-2546`) under it. */
+	showShells: boolean;
 	soundAlerts: SoundAlerts;
 	/** Collapse a run of tool-only turns into one expandable group. */
 	groupTools: boolean;
@@ -352,6 +369,11 @@ export const DEFAULTS: Prefs = {
 	harnessAccent: 'edge',
 	statusIndicators: 'dot',
 	tapSize: 'normal',
+	treeShow: 'both',
+	homeView: 'cards',
+	treeDetail: 'normal',
+	treeKids: 'nested',
+	showShells: true,
 	soundAlerts: 'attention',
 	groupTools: true,
 	bubbleFill: false,
@@ -441,6 +463,10 @@ const CLOCKS: ClockFormat[] = ['auto', 'h24', 'h12'];
 const ACCENTS: HarnessAccent[] = ['edge', 'tint', 'fill', 'off'];
 const INDICATORS: StatusIndicators[] = ['dot', 'symbol', 'text'];
 const TAP_SIZES: TapSize[] = ['normal', 'large', 'huge'];
+const HOME_VIEWS: HomeView[] = ['cards', 'rows'];
+const TREE_SHOWS: TreeShow[] = ['both', 'spaces', 'agents'];
+const TREE_DETAILS: TreeDetail[] = ['normal', 'compact'];
+const TREE_KIDS: TreeKids[] = ['nested', 'flat', 'hidden'];
 const SOUNDS: SoundAlerts[] = ['off', 'attention', 'all'];
 const FILL_STYLES: FillStyle[] = ['solid', 'gradient'];
 const GRADIENT_ENDS: GradientEnd[] = ['auto', 'harness', 'custom'];
@@ -512,6 +538,11 @@ export function normalisePrefs(raw: unknown): Prefs {
 		harnessAccent: pick(stored.harnessAccent, ACCENTS, DEFAULTS.harnessAccent),
 		statusIndicators: pick(stored.statusIndicators, INDICATORS, DEFAULTS.statusIndicators),
 		tapSize: pick(stored.tapSize, TAP_SIZES, DEFAULTS.tapSize),
+		treeShow: pick(stored.treeShow, TREE_SHOWS, DEFAULTS.treeShow),
+		homeView: pick(stored.homeView, HOME_VIEWS, DEFAULTS.homeView),
+		treeDetail: pick(stored.treeDetail, TREE_DETAILS, DEFAULTS.treeDetail),
+		treeKids: pick(stored.treeKids, TREE_KIDS, DEFAULTS.treeKids),
+		showShells: bool(stored.showShells, DEFAULTS.showShells),
 		soundAlerts: pick(stored.soundAlerts, SOUNDS, DEFAULTS.soundAlerts),
 		groupTools: bool(stored.groupTools, DEFAULTS.groupTools),
 		bubbleFill: bool(stored.bubbleFill, DEFAULTS.bubbleFill),
