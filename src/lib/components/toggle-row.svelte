@@ -18,7 +18,7 @@
 </script>
 
 <button
-	class="tap-c flex min-h-11 w-full items-center gap-3 px-3.5 py-3 text-left"
+	class="flex min-h-11 w-full items-center gap-3 px-3.5 py-3 text-left"
 	role="switch"
 	aria-checked={checked}
 	onclick={() => onchange(!checked)}

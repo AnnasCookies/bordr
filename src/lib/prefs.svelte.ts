@@ -98,8 +98,10 @@ export type SoundAlerts = 'off' | 'attention' | 'all';
 /** How a status shows in the sidebar — herdr's own `status_indicators`. */
 export type StatusIndicators = 'dot' | 'symbol' | 'text';
 
-/** How large the answer buttons are: normal, thumb-sized, or as big as a thumb pad. */
-export type TapSize = 'normal' | 'large' | 'huge';
+/** How far each area can be scaled, in percent, and the step a slider moves in. */
+export const SCALE_MIN = 100;
+export const SCALE_MAX = 200;
+export const SCALE_STEP = 5;
 
 /** The home list: a card per agent, or a line per agent like Herdr's list. */
 export type HomeView = 'cards' | 'rows';
@@ -202,8 +204,15 @@ export interface Prefs {
 	 */
 	harnessAccent: HarnessAccent;
 	statusIndicators: StatusIndicators;
-	/** The least height of an answer option or button, so a thumb can hit it. */
-	tapSize: TapSize;
+	/**
+	 * How big each area is drawn, in percent: text, padding and icons together,
+	 * so a bigger button never leaves a small word in a big box.
+	 */
+	scaleAnswers: number;
+	scaleComposer: number;
+	scaleHeader: number;
+	scaleMenu: number;
+	scaleOther: number;
 	/** Which sections of the side list are shown. */
 	treeShow: TreeShow;
 	homeView: HomeView;
@@ -368,7 +377,11 @@ export const DEFAULTS: Prefs = {
 	showThinking: true,
 	harnessAccent: 'edge',
 	statusIndicators: 'dot',
-	tapSize: 'normal',
+	scaleAnswers: 100,
+	scaleComposer: 100,
+	scaleHeader: 100,
+	scaleMenu: 100,
+	scaleOther: 100,
 	treeShow: 'both',
 	homeView: 'cards',
 	treeDetail: 'normal',
@@ -462,7 +475,16 @@ const HEADER_MODELS: HeaderModel[] = ['off', 'model', 'model-effort'];
 const CLOCKS: ClockFormat[] = ['auto', 'h24', 'h12'];
 const ACCENTS: HarnessAccent[] = ['edge', 'tint', 'fill', 'off'];
 const INDICATORS: StatusIndicators[] = ['dot', 'symbol', 'text'];
-const TAP_SIZES: TapSize[] = ['normal', 'large', 'huge'];
+/** What the first size setting (normal, large, huge) means as a percentage. */
+const LEGACY_SCALE: Record<string, number> = { normal: 100, large: 125, huge: 150 };
+
+function scale(value: unknown, legacy: unknown): number {
+	const n =
+		typeof value === 'number' && Number.isFinite(value)
+			? value
+			: (LEGACY_SCALE[String(legacy)] ?? 100);
+	return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(n / SCALE_STEP) * SCALE_STEP));
+}
 const HOME_VIEWS: HomeView[] = ['cards', 'rows'];
 const TREE_SHOWS: TreeShow[] = ['both', 'spaces', 'agents'];
 const TREE_DETAILS: TreeDetail[] = ['normal', 'compact'];
@@ -507,6 +529,8 @@ export function normalisePrefs(raw: unknown): Prefs {
 	if (typeof raw !== 'object' || raw === null) return { ...DEFAULTS };
 	const stored = raw as Partial<Record<keyof Prefs, unknown>>;
 	const size = Number(stored.monoSize);
+	// The first size setting, kept only to carry it over to the scales.
+	const legacyTap = (raw as { tapSize?: unknown }).tapSize;
 	return {
 		v: VERSION,
 		groupBy: pick(stored.groupBy, GROUPS, DEFAULTS.groupBy),
@@ -537,7 +561,11 @@ export function normalisePrefs(raw: unknown): Prefs {
 		showThinking: bool(stored.showThinking, bool(stored.showWork, DEFAULTS.showThinking)),
 		harnessAccent: pick(stored.harnessAccent, ACCENTS, DEFAULTS.harnessAccent),
 		statusIndicators: pick(stored.statusIndicators, INDICATORS, DEFAULTS.statusIndicators),
-		tapSize: pick(stored.tapSize, TAP_SIZES, DEFAULTS.tapSize),
+		scaleAnswers: scale(stored.scaleAnswers, legacyTap),
+		scaleComposer: scale(stored.scaleComposer, legacyTap),
+		scaleHeader: scale(stored.scaleHeader, legacyTap),
+		scaleMenu: scale(stored.scaleMenu, legacyTap),
+		scaleOther: scale(stored.scaleOther, legacyTap),
 		treeShow: pick(stored.treeShow, TREE_SHOWS, DEFAULTS.treeShow),
 		homeView: pick(stored.homeView, HOME_VIEWS, DEFAULTS.homeView),
 		treeDetail: pick(stored.treeDetail, TREE_DETAILS, DEFAULTS.treeDetail),

@@ -26,7 +26,7 @@
 
 <a
 	href={(resolve('/a/[pane]', { pane: agent.paneId }) + query) as ResolvedPathname}
-	class="tap-c flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-chip/60"
+	class="flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-chip/60"
 >
 	<span
 		class="mt-[2px] w-4 shrink-0 text-center font-mono text-[13px] {harnessText(agent.agent)}"

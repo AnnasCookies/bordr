@@ -314,61 +314,52 @@ body {
  * absurd.
  */
 /*
- * The least height of an answer option or button. Normal leaves them as drawn;
- * large and huge give a thumb room, set in Settings.
+ * How big each area is drawn. `zoom` scales the whole thing, text, padding and
+ * icons together, so a bigger button never leaves a small word in a big empty
+ * box. The numbers come from Settings and are 1 until you move a slider.
  */
-:root[data-tap='large'] {
-	--tap-row: 38px;
-	--tap: 52px;
-	/* The composer and header share a row with other things, so they step up less. */
-	--tap-compact: 44px;
+.zm-answers {
+	zoom: var(--s-answers, 1);
 }
-:root[data-tap='huge'] {
-	--tap-row: 48px;
-	--tap: 68px;
-	--tap-compact: 56px;
+.zm-composer {
+	zoom: var(--s-composer, 1);
 }
-.tap {
-	min-height: var(--tap, 0px);
+.zm-header {
+	zoom: var(--s-header, 1);
 }
-.tap-sq {
-	min-height: var(--tap, 0px);
-	min-width: var(--tap, 0px);
+.zm-menu {
+	zoom: var(--s-menu, 1);
 }
-/* Rows in the side list: a step under the compact size, or the list gets very long. */
-.tap-r {
-	min-height: var(--tap-row, 0px);
-}
-.tap-r-sq {
-	min-height: var(--tap-row, 0px);
-	min-width: var(--tap-row, 0px);
-}
-.tap-c {
-	min-height: var(--tap-compact, 0px);
-}
-.tap-c-sq {
-	min-height: var(--tap-compact, 0px);
-	min-width: var(--tap-compact, 0px);
+.zm-other {
+	zoom: var(--s-other, 1);
 }
 
 /*
- * Bigger buttons would squeeze the text box to nothing on a phone, so at large
- * and huge the composer wraps: the text on its own full-width line, the buttons
- * in a row underneath with Send at the right.
+ * The composer is one row while it fits. When the room runs out, whether from a
+ * narrow screen or a bigger scale, the text takes a line to itself and the
+ * buttons sit in a row beneath it with Send at the right. The measure is the
+ * composer's own width in its own (zoomed) units, so the point it switches at
+ * moves with the scale instead of being a guess about screen sizes.
  */
-:root[data-tap='large'] .tap-composer,
-:root[data-tap='huge'] .tap-composer {
-	flex-wrap: wrap;
-	align-items: center;
+.tap-wrap {
+	container-type: inline-size;
 }
-:root[data-tap='large'] .tap-composer textarea,
-:root[data-tap='huge'] .tap-composer textarea {
-	order: -1;
-	flex: 1 1 100%;
+.tap-composer textarea {
+	min-width: 0;
+	flex: 1 1 0;
 }
-:root[data-tap='large'] .tap-send,
-:root[data-tap='huge'] .tap-send {
-	margin-left: auto;
+@container (max-width: 19rem) {
+	.tap-composer {
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	.tap-composer textarea {
+		order: -1;
+		flex: 1 1 100%;
+	}
+	.tap-composer .tap-send {
+		margin-left: auto;
+	}
 }
 
 button:not(:disabled):not(.no-press):active,

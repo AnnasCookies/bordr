@@ -400,7 +400,7 @@
 			status bar apart in y.
 		-->
 		<div
-			class="flex shrink-0 items-center gap-2 border-b border-hairline px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-1.5"
+			class="zm-header flex shrink-0 items-center gap-2 border-b border-hairline px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-1.5"
 		>
 			<!--
 				The same ☰, in the same corner, on every screen. The drawer covers
@@ -460,7 +460,7 @@
 				: undefined}
 	>
 		{#if prefs.value.treeShow !== 'agents'}
-			<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+			<div class="zm-menu min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
 				<p class="px-2 py-0.5 font-mono text-[10px] tracking-[0.08em] text-faint uppercase">
 					spaces
 				</p>
@@ -469,7 +469,7 @@
 					{@const folded = collapsed.has(group.key)}
 					<button
 						type="button"
-						class="tap-r flex w-full items-center gap-1.5 px-2 py-1 text-left transition-colors hover:bg-chip/60"
+						class="flex w-full items-center gap-1.5 px-2 py-1 text-left transition-colors hover:bg-chip/60"
 						aria-expanded={!folded}
 						onclick={() => toggle(group.key)}
 					>
@@ -511,7 +511,7 @@
 								<a
 									href={paneHref(target)}
 									onclick={(event) => select(event, target)}
-									class="tap-r flex w-full items-center gap-2 border-l-2 py-1 pr-2 {row.nested
+									class="flex w-full items-center gap-2 border-l-2 py-1 pr-2 {row.nested
 										? 'pl-7'
 										: 'pl-2.5'} transition-colors hover:bg-chip/60 {workspace.workspaceId ===
 									currentWorkspace
@@ -584,9 +584,9 @@
 		{/if}
 
 		<!-- herdr keeps new and menu at the foot of its machines pane, not in a title bar. -->
-		<div class="flex shrink-0 items-center gap-1 border-t border-hairline px-2 py-1">
+		<div class="zm-menu flex shrink-0 items-center gap-1 border-t border-hairline px-2 py-1">
 			<button
-				class="tap-c flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-edge px-2 py-1.5 font-mono text-[10.5px] text-working transition-colors hover:bg-chip"
+				class="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-edge px-2 py-1.5 font-mono text-[10.5px] text-working transition-colors hover:bg-chip"
 				onclick={onnew}><Icon name="plus" size={13} /> new</button
 			>
 			<!--
@@ -595,7 +595,7 @@
 			-->
 			<a
 				href={resolve('/settings')}
-				class="tap-c flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-edge px-2 py-1.5 font-mono text-[10.5px] text-muted transition-colors hover:bg-chip"
+				class="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-edge px-2 py-1.5 font-mono text-[10.5px] text-muted transition-colors hover:bg-chip"
 				><Icon name="settings" size={14} /> settings</a
 			>
 		</div>
@@ -633,7 +633,7 @@
 	{/if}
 
 	{#if prefs.value.treeShow !== 'spaces'}
-		<div data-agent-list class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+		<div data-agent-list class="zm-menu min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
 			<div class="flex items-center gap-1 px-2 py-0.5">
 				<span class="flex-1 font-mono text-[10px] tracking-[0.08em] text-faint uppercase"
 					>agents</span
@@ -662,7 +662,7 @@
 				<!-- Herdr's section header: the name, how many families, and a fold. -->
 				<button
 					type="button"
-					class="tap-r flex w-full items-center gap-1.5 px-2 pt-2 pb-0.5 text-left text-[11px] text-muted hover:text-ink"
+					class="flex w-full items-center gap-1.5 px-2 pt-2 pb-0.5 text-left text-[11px] text-muted hover:text-ink"
 					aria-expanded={!closed}
 					onclick={() => fold(foldedSections, section.key)}
 				>
@@ -709,9 +709,7 @@
 									<a
 										href={paneHref(pane.paneId)}
 										onclick={(event) => select(event, pane.paneId)}
-										class="tap-r flex min-w-0 flex-1 items-start gap-2 py-1 pr-1 {child
-											? ''
-											: 'pl-1.5'}"
+										class="flex min-w-0 flex-1 items-start gap-2 py-1 pr-1 {child ? '' : 'pl-1.5'}"
 										style={child ? `padding-left:${22 + member.depth * 14}px` : undefined}
 										aria-current={pane.paneId === current ? 'page' : undefined}
 									>
@@ -765,7 +763,7 @@
 									{#if member.kids > 0}
 										<button
 											type="button"
-											class="tap-r-sq mt-px h-6 w-6 shrink-0 font-mono text-[9px] text-faint hover:text-ink"
+											class="mt-px h-6 w-6 shrink-0 font-mono text-[9px] text-faint hover:text-ink"
 											aria-expanded={!hidden}
 											aria-label="{hidden ? 'Show' : 'Hide'} {member.kids} started by this agent"
 											onclick={() => fold(foldedKids, pane.paneId)}>{hidden ? '▶' : '▼'}</button

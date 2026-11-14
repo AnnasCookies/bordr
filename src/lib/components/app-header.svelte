@@ -80,7 +80,7 @@
 	pixels off the edge of the screen and reading as cropped.
 -->
 <div
-	class="flex gap-2 px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-0.5 [@media(max-height:430px)]:pb-0"
+	class="zm-header flex gap-2 px-2 pt-[max(0.625rem,env(safe-area-inset-top))] pb-0.5 [@media(max-height:430px)]:pb-0"
 >
 	<!--
 		The menu and the brand are one control group, so they get their own
@@ -96,13 +96,13 @@
 			-->
 			<a
 				href={backHref}
-				class="tap-c-sq flex w-8 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[20px] leading-none text-muted"
+				class="flex w-8 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[20px] leading-none text-muted"
 				aria-label={backLabel ?? 'Back to agents'}>&#x2190;</a
 			>
 		{/if}
 		{#if showMenu}
 			<button
-				class="tap-c-sq flex w-10 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[26px] leading-none text-muted"
+				class="flex w-10 shrink-0 grow-0 items-center justify-center self-stretch rounded-lg text-[26px] leading-none text-muted"
 				aria-label={menuLabel}
 				aria-expanded={menuExpanded}
 				onclick={onmenu}>☰</button

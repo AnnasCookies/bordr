@@ -336,7 +336,7 @@
 	{#snippet listActions()}
 		{#if screen.wide}
 			<button
-				class="tap-c flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
+				class="zm-other flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
 				onclick={() => (showNew = true)}
 			>
 				<Icon name="plus" size={16} /> New
@@ -358,7 +358,7 @@
 				here you cannot verify by tapping it to see what happens.
 			-->
 			<button
-				class="tap-c-sq flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
+				class="zm-other flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
 					? 'bg-done-bg text-done'
 					: 'text-faint active:bg-chip'}"
 				aria-label={pushState === 'on' ? 'Disable notifications' : 'Enable notifications'}
@@ -508,13 +508,13 @@
 							>
 								<span class="px-1 font-mono text-[10px] text-faint">Group</span>
 								<div
-									class="grid grid-cols-4 gap-0.5 rounded-lg bg-page p-0.5 sm:max-w-md sm:flex-1"
+									class="flex flex-wrap gap-0.5 rounded-lg bg-page p-0.5 sm:max-w-md sm:flex-1"
 									role="group"
 									aria-label="Group agents"
 								>
 									{#each GROUP_CHIPS as chip (chip.v)}
 										<button
-											class="tap-c min-h-9 rounded-md px-2 text-[11.5px] transition-colors {prefs
+											class="zm-other min-h-9 flex-auto rounded-md px-2 text-[11.5px] whitespace-nowrap transition-colors {prefs
 												.value.groupBy === chip.v
 												? 'bg-chip text-ink shadow-sm'
 												: 'text-muted hover:text-ink'}"
@@ -544,7 +544,7 @@
 							{hidden} hidden</span
 						>
 						<button
-							class="tap-c shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
+							class="zm-other shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
 							onclick={() => prefs.set('listFilter', null)}>Show all</button
 						>
 					</div>
@@ -605,7 +605,7 @@
 											{#if agent.picker.question}
 												<p class="mt-2 text-[13.5px]">{agent.picker.question}</p>
 											{/if}
-											<div class="mt-2 flex flex-wrap gap-1.5">
+											<div class="zm-answers mt-2 flex flex-wrap gap-1.5">
 												{#each agent.picker.options.slice(0, 3) as option, i (option.index)}
 													{@const sending =
 														answering === agent.paneId && answeringIndex === option.index}
@@ -624,7 +624,7 @@
 														boxes are ticked or the next tap is a guess.
 													-->
 													<button
-														class="tap flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-[12.5px] transition-opacity {(
+														class="flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-[12.5px] transition-opacity {(
 															multi ? ticked : sending || (answering !== agent.paneId && i === 0)
 														)
 															? 'bg-ink text-card'
@@ -657,7 +657,7 @@
 												{#if agent.picker.options.length > 3 || agent.picker.multi}
 													<a
 														href={resolve('/a/[pane]', { pane: agent.paneId })}
-														class="tap flex items-center rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
+														class="flex items-center rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
 														>Open</a
 													>
 												{/if}
@@ -786,7 +786,7 @@
 		style="bottom: calc(env(safe-area-inset-bottom) + 4.5rem)"
 	>
 		<button
-			class="tap-sq pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
+			class="zm-other pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
 			aria-label="New agent"
 			onclick={() => (showNew = true)}
 		>

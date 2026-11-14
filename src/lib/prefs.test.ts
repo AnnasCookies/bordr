@@ -152,16 +152,31 @@ describe('normalisePrefs: bubble colours', () => {
 	});
 });
 
-describe('tap size', () => {
-	it('defaults to normal and keeps a valid choice', () => {
-		expect(normalisePrefs(null).tapSize).toBe('normal');
-		expect(normalisePrefs({ tapSize: 'huge' }).tapSize).toBe('huge');
-		expect(normalisePrefs({ tapSize: 'large' }).tapSize).toBe('large');
+describe('scale settings', () => {
+	const keys = ['scaleAnswers', 'scaleComposer', 'scaleHeader', 'scaleMenu', 'scaleOther'] as const;
+
+	it('default to 100 each', () => {
+		const p = normalisePrefs(null);
+		expect(keys.map((k) => p[k])).toEqual([100, 100, 100, 100, 100]);
 	});
 
-	it('ignores a value it does not know', () => {
-		expect(normalisePrefs({ tapSize: 'enormous' }).tapSize).toBe('normal');
-		expect(normalisePrefs({ tapSize: 7 }).tapSize).toBe('normal');
+	it('keep a valid value, rounded to the slider step', () => {
+		expect(normalisePrefs({ scaleAnswers: 150 }).scaleAnswers).toBe(150);
+		expect(normalisePrefs({ scaleAnswers: 137 }).scaleAnswers).toBe(135);
+	});
+
+	it('clamp to the range and ignore what is not a number', () => {
+		expect(normalisePrefs({ scaleMenu: 400 }).scaleMenu).toBe(200);
+		expect(normalisePrefs({ scaleMenu: 10 }).scaleMenu).toBe(100);
+		expect(normalisePrefs({ scaleMenu: 'big' }).scaleMenu).toBe(100);
+		expect(normalisePrefs({ scaleMenu: NaN }).scaleMenu).toBe(100);
+	});
+
+	it('turns the old Normal, Large and Huge setting into scales, until a slider is set', () => {
+		expect(normalisePrefs({ tapSize: 'large' }).scaleHeader).toBe(125);
+		expect(normalisePrefs({ tapSize: 'huge' }).scaleComposer).toBe(150);
+		expect(normalisePrefs({ tapSize: 'normal' }).scaleOther).toBe(100);
+		expect(normalisePrefs({ tapSize: 'huge', scaleHeader: 110 }).scaleHeader).toBe(110);
 	});
 });
 
