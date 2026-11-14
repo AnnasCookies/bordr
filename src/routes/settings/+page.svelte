@@ -1398,21 +1398,6 @@
 								the list still sorts itself without relying on telling red from green.
 							</p>
 							<SettingRow
-								label="Answer button size"
-								value={prefs.value.tapSize}
-								options={[
-									{ v: 'normal' as TapSize, l: 'Normal' },
-									{ v: 'large' as TapSize, l: 'Large' },
-									{ v: 'huge' as TapSize, l: 'Huge' }
-								]}
-								onchange={(v) => prefs.set('tapSize', v)}
-							/>
-							<p class="px-3.5 pb-2 text-[12px] text-muted">
-								How big the options and buttons are: the answers to a question most of all, and the
-								composer and header buttons a step less so they still fit a row. Large is a
-								comfortable thumb; huge is for walking, or a bumpy train.
-							</p>
-							<SettingRow
 								label="Pane view"
 								value={prefs.value.paneView}
 								options={[
@@ -1472,6 +1457,21 @@
 						<div
 							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
 						>
+							<SettingRow
+								label="Answer button size"
+								value={prefs.value.tapSize}
+								options={[
+									{ v: 'normal' as TapSize, l: 'Normal' },
+									{ v: 'large' as TapSize, l: 'Large' },
+									{ v: 'huge' as TapSize, l: 'Huge' }
+								]}
+								onchange={(v) => prefs.set('tapSize', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								How big the options and buttons are: the answers to a question most of all, and the
+								composer and header buttons a step less so they still fit a row. Large is a
+								comfortable thumb; huge is for walking, or a bumpy train.
+							</p>
 							<SettingRow
 								label="Manual controls"
 								value={prefs.value.keyStrip}
