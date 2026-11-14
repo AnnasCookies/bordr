@@ -332,3 +332,101 @@ export function nestWorktrees(workspaces: WorkspaceNode[]): WorkspaceRow[] {
 	}
 	return rows;
 }
+
+/** What `nestAgents` needs to know about a pane. */
+export interface FamilyPane {
+	paneId: string;
+	hasAgent: boolean;
+	parentPaneId?: string;
+}
+
+export interface AgentFamily<T extends FamilyPane> {
+	/** The agent the family hangs from. */
+	root: T;
+	/** The root and everything under it, in tree order, with how far in each sits. */
+	members: { pane: T; depth: number; last: boolean; kids: number }[];
+	/** The most urgent member by the caller's order, which is where the family sorts. */
+	urgent: T;
+}
+
+/** Deep enough for any real chain; stops a looped parent link (a reused pid) running away. */
+const MAX_DEPTH = 6;
+
+/**
+ * Agents with whatever they started nested underneath, the way Herdr's agents
+ * list draws them.
+ *
+ * A pane is shown if it is an agent, or if it hangs off something shown, so a
+ * `>_ news-refresh` shell under its agent appears and a loose shell does not.
+ * Panes with no `parentPaneId` (every pane on the TUI backend) come out as
+ * one-member families in the order given, which is the flat list as before.
+ *
+ * With `urgency` set, families sort by their most urgent member and the
+ * members keep their place under the root. Without it the order is untouched.
+ */
+export function nestAgents<T extends FamilyPane>(
+	panes: T[],
+	urgency?: (a: T, b: T) => number
+): AgentFamily<T>[] {
+	const byId = new Map(panes.map((p) => [p.paneId, p]));
+	const shown = new Map<string, boolean>();
+	const isShown = (p: T, depth = 0): boolean => {
+		const known = shown.get(p.paneId);
+		if (known !== undefined) return known;
+		const parent = p.parentPaneId ? byId.get(p.parentPaneId) : undefined;
+		const result = p.hasAgent || (!!parent && depth < MAX_DEPTH && isShown(parent, depth + 1));
+		shown.set(p.paneId, result);
+		return result;
+	};
+	const visible = panes.filter((p) => isShown(p));
+	const ids = new Set(visible.map((p) => p.paneId));
+	const kidsOf = new Map<string, T[]>();
+	const roots: T[] = [];
+	for (const p of visible) {
+		const parent = p.parentPaneId;
+		if (parent && parent !== p.paneId && ids.has(parent)) {
+			const list = kidsOf.get(parent);
+			if (list) list.push(p);
+			else kidsOf.set(parent, [p]);
+		} else roots.push(p);
+	}
+
+	const placed = new Set<string>();
+	const walk = (p: T, depth: number, last: boolean, out: AgentFamily<T>['members']) => {
+		if (placed.has(p.paneId)) return;
+		placed.add(p.paneId);
+		const kids = (kidsOf.get(p.paneId) ?? []).filter((k) => !placed.has(k.paneId));
+		out.push({ pane: p, depth, last, kids: kids.length });
+		if (depth < MAX_DEPTH) kids.forEach((k, i) => walk(k, depth + 1, i === kids.length - 1, out));
+	};
+
+	const families: AgentFamily<T>[] = [];
+	for (const root of roots) {
+		const members: AgentFamily<T>['members'] = [];
+		walk(root, 0, true, members);
+		const urgent = urgency
+			? members.reduce((best, m) => (urgency(m.pane, best) < 0 ? m.pane : best), root)
+			: root;
+		families.push({ root, members, urgent });
+	}
+	// A parent link that loops has no root; anything it left out is shown flat, not lost.
+	for (const p of visible) {
+		if (placed.has(p.paneId)) continue;
+		const members: AgentFamily<T>['members'] = [];
+		walk(p, 0, true, members);
+		families.push({ root: p, members, urgent: p });
+	}
+	return urgency ? families.sort((a, b) => urgency(a.urgent, b.urgent)) : families;
+}
+
+/** A steady colour for a space's avatar, from its name, so it never changes between visits. */
+export function spaceHue(name: string): number {
+	let h = 0;
+	for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360;
+	return h;
+}
+
+/** The letter in a space's avatar: its first letter or digit, else a dot. */
+export function spaceInitial(name: string): string {
+	return [...name].find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? '·';
+}

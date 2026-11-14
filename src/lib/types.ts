@@ -180,6 +180,13 @@ export interface PaneNode {
 	title: string;
 	cwd: string;
 	focused: boolean;
+	/** The terminal's own name (`hc run --name`), when it has one. */
+	name?: string;
+	/**
+	 * The pane that started this one (a sub-agent, a worker, a watcher).
+	 * Only herdr-core says so; the TUI backend leaves it out and the list stays flat.
+	 */
+	parentPaneId?: string;
 }
 
 export interface TabNode {

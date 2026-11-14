@@ -6,7 +6,14 @@
 	import Icon from './icon.svelte';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { agentTitle, compareAgentPriority, nestWorktrees } from '#lib/grouping.js';
+	import {
+		agentTitle,
+		compareAgentPriority,
+		nestAgents,
+		nestWorktrees,
+		spaceHue,
+		spaceInitial
+	} from '#lib/grouping.js';
 	import { agentStore } from '#lib/agents.svelte.js';
 	import { prefs, type AgentOrder } from '#lib/prefs.svelte.js';
 	import { followPointer } from '#lib/pointer-drag.js';
@@ -143,22 +150,64 @@
 	const currentWorkspace = $derived(allPanes.find((p) => p.paneId === current)?.workspaceId ?? '');
 
 	/**
-	 * Herdr's two Agents-panel orders.
+	 * Herdr's two Agents-panel orders, with sub-agents under their parent.
 	 *
 	 * Grouped leaves the tree alone: workspace, then tab, then pane layout.
 	 * Priority is Herdr's attention queue, using the live SSE state so a blocked
 	 * or finished agent moves at once rather than on the five-second tree poll.
+	 * A family sorts by its most urgent member, and a sub-agent is never `done`:
+	 * it reports to its parent, and the parent's done is the news.
+	 *
+	 * Panes carry no parent on the TUI backend, so there every family is one row.
 	 */
-	const agentRows = $derived.by(() => {
-		const rows = allPanes.filter((pane) => pane.hasAgent);
-		if (prefs.value.agentOrder === 'grouped') return rows;
-		return [...rows].sort((a, b) =>
+	const families = $derived.by(() => {
+		const status = (pane: Row) => {
+			const s = (live.get(pane.paneId) ?? pane).status;
+			return pane.parentPaneId && s === 'done' ? 'idle' : s;
+		};
+		if (prefs.value.agentOrder === 'grouped') return nestAgents(allPanes);
+		return nestAgents(allPanes, (a, b) =>
 			compareAgentPriority(
-				live.get(a.paneId) ?? { status: a.status, seq: 0 },
-				live.get(b.paneId) ?? { status: b.status, seq: 0 }
+				{ status: status(a), seq: live.get(a.paneId)?.seq ?? 0 },
+				{ status: status(b), seq: live.get(b.paneId)?.seq ?? 0 }
 			)
 		);
 	});
+
+	/** Herdr's section names for the attention queue. */
+	const SECTION: Record<string, string> = {
+		blocked: 'Needs you',
+		done: 'Done',
+		working: 'Working',
+		idle: 'Idle'
+	};
+
+	/** Consecutive families under one header: a status in priority order, a space in grouped. */
+	const sections = $derived.by(() => {
+		const byPriority = prefs.value.agentOrder === 'priority';
+		const out: { key: string; label: string; families: typeof families }[] = [];
+		for (const family of families) {
+			const pane = byPriority ? family.urgent : family.root;
+			const key = byPriority
+				? ((live.get(pane.paneId)?.status ?? pane.status) as string)
+				: `${pane.machine}/${pane.workspaceId}`;
+			const label = byPriority
+				? (SECTION[key] ?? 'Other')
+				: `${pane.machine ? `${pane.machine} · ` : ''}${pane.workspaceLabel}`;
+			const last = out.at(-1);
+			if (last?.key === key) last.families.push(family);
+			else out.push({ key, label, families: [family] });
+		}
+		return out;
+	});
+
+	/** Sections and parents the user has folded. Open is the default, so a set of keys. */
+	const foldedSections = new SvelteSet<string>();
+	const foldedKids = new SvelteSet<string>();
+
+	function fold(set: SvelteSet<string>, key: string) {
+		if (!set.delete(key)) set.add(key);
+	}
 
 	function toggleAgentOrder() {
 		const next: AgentOrder = prefs.value.agentOrder === 'priority' ? 'grouped' : 'priority';
@@ -183,7 +232,7 @@
 	const groups = $derived.by((): MachineGroup[] => {
 		const local: MachineGroup = {
 			key: '',
-			label: 'Local',
+			label: 'This computer',
 			state: 'local',
 			error: '',
 			workspaces: workspaces.filter((w) => !w.machine)
@@ -390,9 +439,7 @@
 	-->
 	<div class="flex min-h-0 flex-col" style="height: {split * 100}%; flex: none">
 		<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
-			<p class="px-2 py-0.5 font-mono text-[10px] tracking-[0.08em] text-faint uppercase">
-				machines
-			</p>
+			<p class="px-2 py-0.5 font-mono text-[10px] tracking-[0.08em] text-faint uppercase">spaces</p>
 
 			{#each groups as group (group.key)}
 				{@const folded = collapsed.has(group.key)}
@@ -405,9 +452,14 @@
 					<span class="w-2 shrink-0 font-mono text-[9px] text-faint" aria-hidden="true"
 						>{folded ? '▶' : '▼'}</span
 					>
-					<span class="min-w-0 flex-1 truncate font-mono text-[11px] text-working"
-						>{group.label}</span
-					>
+					<span
+						class="size-1.5 shrink-0 rounded-full {group.state === 'local' ||
+						group.state === 'connected'
+							? 'bg-done'
+							: 'bg-edge'}"
+						aria-hidden="true"
+					></span>
+					<span class="min-w-0 flex-1 truncate text-[11px] text-muted">{group.label}</span>
 					{#if group.state === 'unreachable'}
 						<span class="shrink-0 font-mono text-[10px] text-faint" title={group.error}
 							>no answer</span
@@ -428,36 +480,56 @@
 						{:else}
 							{@const workspace = row.workspace}
 							{@const c = counts(workspace)}
+							{@const name = workspace.label || workspace.workspaceId}
+							{@const target = workspaceTarget(workspace)}
 							<a
-								href={paneHref(workspaceTarget(workspace))}
-								onclick={(event) => select(event, workspaceTarget(workspace))}
+								href={paneHref(target)}
+								onclick={(event) => select(event, target)}
 								class="flex w-full items-center gap-2 border-l-2 py-1 pr-2 {row.nested
 									? 'pl-7'
-									: 'pl-3.5'} transition-colors hover:bg-chip/60 {workspace.workspaceId ===
+									: 'pl-2.5'} transition-colors hover:bg-chip/60 {workspace.workspaceId ===
 								currentWorkspace
 									? 'border-l-working bg-chip'
 									: 'border-l-transparent'}"
 								aria-current={workspace.workspaceId === currentWorkspace ? 'true' : undefined}
 							>
-								{@render indicator(c.blocked > 0 ? 'blocked' : 'idle', true)}
-								<span class="min-w-0 flex-1">
-									<span class="block truncate text-[12.5px]"
-										>{#if workspace.worktree?.linked}<span
-												class="text-faint"
-												title="worktree of {workspace.worktree.repoName}">⑂&nbsp;</span
-											>{/if}{workspace.label || workspace.workspaceId}</span
+								<!--
+									Herdr's avatar: a coloured square with the space's first letter, the
+									same colour every time. A worktree under its repo gets the branch mark
+									instead, so the two kinds read apart at a glance.
+								-->
+								{#if row.nested && workspace.worktree?.linked}
+									<span
+										class="w-5 shrink-0 text-center font-mono text-[12px] text-faint"
+										title="worktree of {workspace.worktree.repoName}"
+										aria-hidden="true">⑂</span
 									>
-									{#if workspace.branch && prefs.value.showBranches}
-										<span class="block truncate font-mono text-[10px] text-branch">
-											&#xe0a0; {workspace.branch}{#if workspace.ahead}<span class="text-ahead"
-													>&nbsp;&uarr;{workspace.ahead}</span
-												>{/if}{#if workspace.behind}<span class="text-behind"
-													>&nbsp;&darr;{workspace.behind}</span
-												>{/if}
-										</span>
+								{:else}
+									<span
+										class="flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold text-white"
+										style="background: hsl({spaceHue(name)} 45% 38%)"
+										aria-hidden="true">{spaceInitial(name)}</span
+									>
+								{/if}
+								<span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+									<span class="truncate text-[12.5px]">{name}</span>
+									<!--
+										Herdr says the branch only where it is news: a worktree's, or any
+										that is not the default. A column of "main" says nothing.
+									-->
+									{#if workspace.branch && prefs.value.showBranches && (row.nested || !/^(main|master)$/.test(workspace.branch))}
+										<span class="min-w-0 shrink truncate font-mono text-[10px] text-faint"
+											>{workspace.branch}</span
+										>
 									{/if}
 								</span>
-								<span class="shrink-0 font-mono text-[10px] text-faint">{c.agents}</span>
+								{#if workspace.ahead}<span class="shrink-0 font-mono text-[10px] text-ahead"
+										>&uarr;{workspace.ahead}</span
+									>{/if}
+								{#if workspace.behind}<span class="shrink-0 font-mono text-[10px] text-behind"
+										>&darr;{workspace.behind}</span
+									>{/if}
+								{#if c.blocked > 0}{@render indicator('blocked', true)}{/if}
 							</a>
 						{/if}
 					{/each}
@@ -550,75 +622,115 @@
 			>
 		</div>
 
-		{#if agentRows.length === 0}
+		{#if families.length === 0}
 			<p class="px-2 py-2 text-[12px] text-muted">Nothing here.</p>
 		{/if}
 
-		{#each agentRows as pane (pane.paneId)}
-			{@const info = live.get(pane.paneId)}
-			{@const status = info?.status ?? pane.status}
-			<a
-				href={paneHref(pane.paneId)}
-				onclick={(event) => select(event, pane.paneId)}
-				class="flex items-start gap-2 border-l-2 py-1 pr-2 pl-1.5 transition-colors hover:bg-chip/60 {pane.paneId ===
-				current
-					? 'border-l-working bg-chip'
-					: 'border-l-transparent'}"
-				aria-current={pane.paneId === current ? 'page' : undefined}
+		{#each sections as section (section.key)}
+			{@const closed = foldedSections.has(section.key)}
+			<!-- Herdr's section header: the name, how many families, and a fold. -->
+			<button
+				type="button"
+				class="flex w-full items-center gap-1.5 px-2 pt-2 pb-0.5 text-left text-[11px] text-muted hover:text-ink"
+				aria-expanded={!closed}
+				onclick={() => fold(foldedSections, section.key)}
 			>
-				<span class="mt-[6px] flex shrink-0 items-center"
-					>{@render indicator(status, pane.hasAgent)}</span
+				<span class="w-2 shrink-0 font-mono text-[9px] text-faint" aria-hidden="true"
+					>{closed ? '▶' : '▼'}</span
 				>
-				<span class="min-w-0 flex-1">
-					<span class="block truncate text-[12.5px]"
-						>{agentTitle(pane.title, pane.workspaceLabel, pane.paneId, pane.agent)}</span
-					>
-					<!--
-						Where the agent is, always — herdr's own list carries the
-						workspace on every row. Showing it only under one sort order
-						meant the priority list, the one you look at when something
-						needs you, was the one that would not say where to go.
+				<span class="min-w-0 truncate">{section.label}</span>
+				<span class="shrink-0 font-mono text-[10px] text-faint">{section.families.length}</span>
+			</button>
 
-						The branch shares this line and holds its width while the
-						workspace gives way, the same bargain the agents list and the
-						conversation header both make: a workspace name cut short is
-						still recognisable, a branch cut short is not.
-					-->
-					<span class="flex items-baseline gap-x-1 font-mono text-[10px] text-faint">
-						<!--
-							The tab name last, and inside the SAME truncating span, so a
-							long one gives way before the workspace does — herdr's own
-							row makes the same trade.
-						-->
-						<span class="min-w-0 truncate"
-							>{pane.machine ? `${pane.machine} · ` : ''}{pane.workspaceLabel}{prefs.value
-								.showTabName && pane.tabLabel
-								? ` · ${pane.tabLabel}`
-								: ''}</span
-						>
-						{#if info?.branch}
-							<span class="max-w-[55%] shrink-0 truncate text-branch">&#xe0a0; {info.branch}</span>
-							{#if info.ahead}<span class="shrink-0 text-ahead">&uarr;{info.ahead}</span>{/if}
-							{#if info.behind}<span class="shrink-0 text-behind">&darr;{info.behind}</span>{/if}
+			{#if !closed}
+				{#each section.families as family (family.root.paneId)}
+					{@const hidden = foldedKids.has(family.root.paneId)}
+					{#each family.members as member (member.pane.paneId)}
+						{@const pane = member.pane}
+						{#if !hidden || member.depth === 0}
+							{@const info = live.get(pane.paneId)}
+							{@const status = info?.status ?? pane.status}
+							{@const child = member.depth > 0}
+							<div
+								class="relative flex items-start border-l-2 transition-colors hover:bg-chip/60 {pane.paneId ===
+								current
+									? 'border-l-working bg-chip'
+									: 'border-l-transparent'}"
+							>
+								{#if child}
+									<!-- Herdr's tree line: down from the parent, then across to the row. -->
+									<span
+										class="absolute top-0 w-px bg-edge"
+										style="left:{6 + member.depth * 14}px; height:{member.last ? '50%' : '100%'}"
+										aria-hidden="true"
+									></span>
+									<span
+										class="absolute top-1/2 h-px w-2 bg-edge"
+										style="left:{6 + member.depth * 14}px"
+										aria-hidden="true"
+									></span>
+								{/if}
+								<a
+									href={paneHref(pane.paneId)}
+									onclick={(event) => select(event, pane.paneId)}
+									class="flex min-w-0 flex-1 items-start gap-2 py-1 pr-1 {child ? '' : 'pl-1.5'}"
+									style={child ? `padding-left:${22 + member.depth * 14}px` : undefined}
+									aria-current={pane.paneId === current ? 'page' : undefined}
+								>
+									<span
+										class="mt-[2px] w-4 shrink-0 text-center font-mono text-[12px] {harnessText(
+											pane.agent
+										)}"
+										title={pane.hasAgent ? pane.agent : 'shell'}
+										aria-label={pane.hasAgent ? pane.agent : 'shell'}
+										>{#if pane.hasAgent}<HarnessMark agent={pane.agent} />{:else}&gt;_{/if}</span
+									>
+									<span class="min-w-0 flex-1">
+										<span class="flex items-baseline gap-1.5">
+											<!--
+												A root says which space it is in, as Herdr's does; what it started
+												says its own name (`hc run --name`), since the space is the same.
+											-->
+											<span
+												class="truncate text-[12.5px] {child ? 'min-w-0' : 'max-w-[70%] shrink-0'}"
+												>{child
+													? pane.name ||
+														(pane.hasAgent
+															? agentTitle(pane.title, pane.workspaceLabel, pane.paneId, pane.agent)
+															: pane.title || 'shell')
+													: `${pane.machine ? `${pane.machine} · ` : ''}${agentTitle('', pane.workspaceLabel, pane.paneId, pane.agent)}`}</span
+											>
+											{#if !child && prefs.value.showTabName && pane.tabLabel}
+												<span class="min-w-0 shrink truncate font-mono text-[10px] text-faint"
+													>{pane.tabLabel}</span
+												>
+											{/if}
+										</span>
+										{#if info?.preview}
+											<!-- What it is doing, which the tree could not say. -->
+											<span class="mt-px block truncate text-[10.5px] text-muted"
+												><PreviewText text={info.preview} /></span
+											>
+										{/if}
+									</span>
+									<span class="mt-[6px] flex shrink-0 items-center"
+										>{@render indicator(status, pane.hasAgent)}</span
+									>
+								</a>
+								{#if member.kids > 0}
+									<button
+										type="button"
+										class="mt-px h-6 w-6 shrink-0 font-mono text-[9px] text-faint hover:text-ink"
+										aria-expanded={!hidden}
+										aria-label="{hidden ? 'Show' : 'Hide'} {member.kids} started by this agent"
+										onclick={() => fold(foldedKids, pane.paneId)}>{hidden ? '▶' : '▼'}</button
+									>
+								{/if}
+							</div>
 						{/if}
-					</span>
-					{#if info?.preview}
-						<!--
-							What it is doing, which is the one thing the tree could not
-							say. A pane that is `working` looked exactly like every
-							other working pane; now the row says what the work is.
-						-->
-						<span class="mt-px block truncate text-[10.5px] text-muted"
-							><PreviewText text={info.preview} /></span
-						>
-					{/if}
-				</span>
-				<span
-					class="mt-[2px] shrink-0 font-mono text-[12px] {harnessText(pane.agent)}"
-					title={pane.hasAgent ? pane.agent : 'shell'}
-					aria-label={pane.hasAgent ? pane.agent : 'shell'}><HarnessMark agent={pane.agent} /></span
-				>
-			</a>
+					{/each}
+				{/each}
+			{/if}
 		{/each}
 	</div>
 

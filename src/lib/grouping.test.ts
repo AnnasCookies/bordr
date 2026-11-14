@@ -8,6 +8,9 @@ import {
 	holdsAnswer,
 	isDirty,
 	nestWorktrees,
+	nestAgents,
+	spaceHue,
+	spaceInitial,
 	partitionAgents,
 	pickerKey,
 	rollupCounts,
@@ -432,5 +435,76 @@ describe('nestWorktrees', () => {
 	it('leaves a second workspace on the same checkout flat', () => {
 		const rows = nestWorktrees([ws('a', 'r'), ws('b', 'r')]);
 		expect(shape(rows)).toEqual(['a', 'b']);
+	});
+});
+
+describe('nestAgents', () => {
+	const pane = (paneId: string, hasAgent: boolean, parentPaneId?: string, status = 'idle') => ({
+		paneId,
+		hasAgent,
+		parentPaneId,
+		status
+	});
+	const shape = (families: ReturnType<typeof nestAgents<ReturnType<typeof pane>>>) =>
+		families.map((f) => f.members.map((m) => `${'  '.repeat(m.depth)}${m.pane.paneId}`));
+	const rank: Record<string, number> = { blocked: 0, done: 1, working: 2, idle: 3 };
+	const urgency = (a: { status: string }, b: { status: string }) => rank[a.status] - rank[b.status];
+
+	it('leaves panes with no parent link flat and in order, as the TUI backend sends them', () => {
+		const families = nestAgents([pane('a', true), pane('b', true), pane('sh', false)]);
+		expect(shape(families)).toEqual([['a'], ['b']]);
+	});
+
+	it('nests children under their agent, shells included, and drops a loose shell', () => {
+		const families = nestAgents([
+			pane('p', true),
+			pane('k1', true, 'p'),
+			pane('ci', false, 'p'),
+			pane('loose', false)
+		]);
+		expect(shape(families)).toEqual([['p', '  k1', '  ci']]);
+		expect(families[0].members.map((m) => [m.last, m.kids])).toEqual([
+			[true, 2],
+			[false, 0],
+			[true, 0]
+		]);
+	});
+
+	it('shows an agent whose parent is a loose shell, at the top', () => {
+		expect(shape(nestAgents([pane('sh', false), pane('a', true, 'sh')]))).toEqual([['a']]);
+	});
+
+	it('sorts a family by its most urgent member and keeps the children underneath', () => {
+		const families = nestAgents(
+			[
+				pane('idle1', true, undefined, 'idle'),
+				pane('p', true, undefined, 'idle'),
+				pane('kid', true, 'p', 'blocked'),
+				pane('work', true, undefined, 'working')
+			],
+			urgency
+		);
+		expect(shape(families)).toEqual([['p', '  kid'], ['work'], ['idle1']]);
+		expect(families[0].urgent.paneId).toBe('kid');
+	});
+
+	it('survives a parent link that loops, and a pane that is its own parent', () => {
+		const families = nestAgents([pane('a', true, 'b'), pane('b', true, 'a'), pane('c', true, 'c')]);
+		expect(families.flatMap((f) => f.members.map((m) => m.pane.paneId)).sort()).toEqual([
+			'a',
+			'b',
+			'c'
+		]);
+	});
+});
+
+describe('space avatars', () => {
+	it('gives the same colour every time and a letter from the name', () => {
+		expect(spaceHue('ccd-platform')).toBe(spaceHue('ccd-platform'));
+		expect(spaceHue('a')).toBeGreaterThanOrEqual(0);
+		expect(spaceHue('a')).toBeLessThan(360);
+		expect(spaceInitial('ccd-platform')).toBe('C');
+		expect(spaceInitial('~')).toBe('·');
+		expect(spaceInitial('_9lives')).toBe('9');
 	});
 });
