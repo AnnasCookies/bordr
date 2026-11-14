@@ -151,3 +151,16 @@ describe('normalisePrefs: bubble colours', () => {
 		}
 	});
 });
+
+describe('tap size', () => {
+	it('defaults to normal and keeps a valid choice', () => {
+		expect(normalisePrefs(null).tapSize).toBe('normal');
+		expect(normalisePrefs({ tapSize: 'huge' }).tapSize).toBe('huge');
+		expect(normalisePrefs({ tapSize: 'large' }).tapSize).toBe('large');
+	});
+
+	it('ignores a value it does not know', () => {
+		expect(normalisePrefs({ tapSize: 'enormous' }).tapSize).toBe('normal');
+		expect(normalisePrefs({ tapSize: 7 }).tapSize).toBe('normal');
+	});
+});

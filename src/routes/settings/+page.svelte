@@ -36,6 +36,7 @@
 		SoundAlerts,
 		GradientEnd,
 		StatusIndicators,
+		TapSize,
 		HarnessAccent,
 		StatusPosition,
 		ToolDetail,
@@ -1395,6 +1396,21 @@
 							<p class="px-3.5 pb-2 text-[12px] text-muted">
 								How an agent's state shows in the side list. Symbol adds a shape to the colour, so
 								the list still sorts itself without relying on telling red from green.
+							</p>
+							<SettingRow
+								label="Answer button size"
+								value={prefs.value.tapSize}
+								options={[
+									{ v: 'normal' as TapSize, l: 'Normal' },
+									{ v: 'large' as TapSize, l: 'Large' },
+									{ v: 'huge' as TapSize, l: 'Huge' }
+								]}
+								onchange={(v) => prefs.set('tapSize', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								How big the options and buttons are: the answers to a question most of all, and the
+								composer and header buttons a step less so they still fit a row. Large is a
+								comfortable thumb; huge is for walking, or a bumpy train.
 							</p>
 							<SettingRow
 								label="Pane view"

@@ -18,6 +18,14 @@
 	} from '#lib/grouping.js';
 	import { harnessText, STATUS_INK, STATUS_RAIL } from '#lib/theme.js';
 	import AgentRow from '#lib/components/agent-row.svelte';
+	import {
+		shownChecked,
+		tickKey,
+		TICK_HOLD_MS,
+		withoutTick,
+		withTick,
+		type PendingTicks
+	} from '#lib/optimistic-ticks.js';
 	import ChildRow from '#lib/components/child-row.svelte';
 	import ConnectionBanner from '#lib/components/connection-banner.svelte';
 	import InstallPrompt from '#lib/components/install-prompt.svelte';
@@ -82,6 +90,12 @@
 	 * one now carries a spinner and the rest simply wait.
 	 */
 	let answering = $state('');
+	/**
+	 * Boxes you have just ticked, shown at once while the server confirms, so a
+	 * slow connection does not leave the box unchanged and invite a second tap
+	 * that would un-tick it.
+	 */
+	let pendingTicks = $state<PendingTicks>({});
 	/**
 	 * Which option, not just which agent. Dimming all three said "something is
 	 * happening"; it did not say which one you had chosen, and on a slow round
@@ -216,6 +230,19 @@
 		answering = agent.paneId;
 		answeringIndex = index;
 		const scope = agent.readScope ?? '';
+		// A checkbox flips on the spot; anything else is shown as pressed by the row.
+		const tick = agent.picker?.multi ? tickKey(agent.paneId, pickerKey(agent.picker), index) : null;
+		if (tick) {
+			const option = agent.picker?.options?.find((o) => o.index === index);
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, option?.checked === true)
+			);
+			// An answer the server never confirms must not leave a guess on screen.
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+		}
+		let sent = false;
 		try {
 			const response = await track(() =>
 				fetch(`/api/agents/${encodeURIComponent(agent.paneId)}/answer`, {
@@ -232,6 +259,7 @@
 				outcome?: string;
 				message?: string;
 			} | null;
+			sent = response.ok;
 			// Three distinct stories, and the reader needs to know which: the
 			// server refused it (the option was not on screen), it was sent but
 			// only the screen can confirm the menu moved, or nothing left the
@@ -261,6 +289,9 @@
 		} catch {
 			flagAnswer(agent.paneId, 'Nothing was sent — check the connection and try again.');
 		}
+		// Only a tick that never left is taken back at once; one that did stays
+		// until the screen agrees or the hold lapses.
+		if (tick && !sent) pendingTicks = withoutTick(pendingTicks, tick);
 		answering = '';
 		answeringIndex = -1;
 	}
@@ -578,6 +609,13 @@
 													{@const sending =
 														answering === agent.paneId && answeringIndex === option.index}
 													{@const multi = agent.picker.multi === true}
+													{@const ticked =
+														multi &&
+														shownChecked(
+															pendingTicks,
+															tickKey(agent.paneId, pickerKey(agent.picker), option.index),
+															option.checked === true
+														)}
 													<!--
 														On a checkbox picker a tap toggles one box, so the lit
 														buttons are the ticked ones rather than the first: the
@@ -585,14 +623,14 @@
 														boxes are ticked or the next tap is a guess.
 													-->
 													<button
-														class="flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-[12.5px] transition-opacity {(
-															multi ? option.checked === true : i === 0
+														class="tap flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-[12.5px] transition-opacity {(
+															multi ? ticked : sending || (answering !== agent.paneId && i === 0)
 														)
 															? 'bg-ink text-card'
 															: 'bg-chip text-ink'} {answering === agent.paneId && !sending
 															? 'opacity-40'
 															: ''} {sending ? 'animate-pulse' : ''}"
-														aria-pressed={multi ? option.checked === true : undefined}
+														aria-pressed={multi ? ticked : undefined}
 														disabled={answering === agent.paneId}
 														onclick={() =>
 															// A write-in row needs text, and the composer is on the
@@ -602,7 +640,7 @@
 																: answer(agent, option.index)}
 													>
 														{#if sending}<Spinner size={13} label="Sending your answer" />{/if}
-														{#if multi && option.checked}✓{/if}
+														{#if multi && ticked}✓{/if}
 														{option.index}. {option.label}{#if option.writeIn}<span
 																aria-hidden="true"
 															>
@@ -618,7 +656,8 @@
 												{#if agent.picker.options.length > 3 || agent.picker.multi}
 													<a
 														href={resolve('/a/[pane]', { pane: agent.paneId })}
-														class="rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink">Open</a
+														class="tap flex items-center rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
+														>Open</a
 													>
 												{/if}
 											</div>

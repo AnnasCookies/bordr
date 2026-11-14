@@ -137,6 +137,11 @@
 	 * background behind the app, so a themed wrapper alone leaves the overscroll
 	 * area and the address bar showing the wrong colour.
 	 */
+	// How big the answer buttons are, as an attribute the stylesheet reads.
+	$effect(() => {
+		document.documentElement.dataset.tap = prefs.value.tapSize;
+	});
+
 	$effect(() => {
 		const dark = prefs.resolvedTheme === 'dark';
 		// Both classes are stamped: `.light` is what tells the pre-hydration

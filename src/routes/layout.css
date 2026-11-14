@@ -313,6 +313,50 @@ body {
  * buttons only so that a tap closes them; scaling the whole overlay would be
  * absurd.
  */
+/*
+ * The least height of an answer option or button. Normal leaves them as drawn;
+ * large and huge give a thumb room, set in Settings.
+ */
+:root[data-tap='large'] {
+	--tap: 52px;
+	/* The composer and header share a row with other things, so they step up less. */
+	--tap-compact: 44px;
+}
+:root[data-tap='huge'] {
+	--tap: 68px;
+	--tap-compact: 56px;
+}
+.tap {
+	min-height: var(--tap, 0px);
+}
+.tap-c {
+	min-height: var(--tap-compact, 0px);
+}
+.tap-c-sq {
+	min-height: var(--tap-compact, 0px);
+	min-width: var(--tap-compact, 0px);
+}
+
+/*
+ * Bigger buttons would squeeze the text box to nothing on a phone, so at large
+ * and huge the composer wraps: the text on its own full-width line, the buttons
+ * in a row underneath with Send at the right.
+ */
+:root[data-tap='large'] .tap-composer,
+:root[data-tap='huge'] .tap-composer {
+	flex-wrap: wrap;
+	align-items: center;
+}
+:root[data-tap='large'] .tap-composer textarea,
+:root[data-tap='huge'] .tap-composer textarea {
+	order: -1;
+	flex: 1 1 100%;
+}
+:root[data-tap='large'] .tap-send,
+:root[data-tap='huge'] .tap-send {
+	margin-left: auto;
+}
+
 button:not(:disabled):not(.no-press):active,
 a:not(.no-press):active,
 [role='button']:not([aria-disabled='true']):not(.no-press):active {

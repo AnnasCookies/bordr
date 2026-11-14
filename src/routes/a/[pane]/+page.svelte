@@ -15,6 +15,14 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
 	import {
+		shownChecked,
+		tickKey,
+		TICK_HOLD_MS,
+		withoutTick,
+		withTick,
+		type PendingTicks
+	} from '#lib/optimistic-ticks.js';
+	import {
 		decideSwipe,
 		dragTarget,
 		inEdgeZone,
@@ -344,6 +352,11 @@
 	 * next tap sends a second keystroke to a terminal.
 	 */
 	let sendingIndex = $state(-1);
+	/**
+	 * Boxes just ticked, drawn at once while the server confirms: on a bad link
+	 * the box sat unchanged for seconds and the next tap un-ticked it.
+	 */
+	let pendingTicks = $state<PendingTicks>({});
 	let stopping = $state(false);
 
 	/**
@@ -2303,6 +2316,20 @@
 		// is what answers it, so ticking gets no bubble. Null matches no row, so
 		// the retire and confirm paths below leave the list alone.
 		const echo = echoesAnswer(picker) ? ++pendingSeq : null;
+		// A checkbox flips on the spot. Taken back below if the send does not go.
+		const tick =
+			picker?.multi && !submit && text === undefined && index >= 0
+				? tickKey(paneId, dialog, index)
+				: null;
+		if (tick) {
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, chose?.checked === true)
+			);
+			// A tick the server never confirms must not leave a guess on screen.
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+		}
 		if (echo !== null) {
 			// Gone at the tap. On a slow link the reply is seconds away and a card
 			// that sits there untouched reads as a dead button. Every way the send
@@ -2353,6 +2380,7 @@
 			// which could answer twice. A refusal ("option 4 is not on
 			// screen") is different again and carries the server's reason.
 			if (!r.ok) {
+				if (tick) pendingTicks = withoutTick(pendingTicks, tick);
 				// Refused: take the echo back, or the screen would claim an answer
 				// that never left.
 				pendingSends = pendingSends.filter((p) => p.id !== echo);
@@ -2383,6 +2411,7 @@
 				}
 			}
 		} catch (e) {
+			if (tick) pendingTicks = withoutTick(pendingTicks, tick);
 			if (echo !== null) removeStoredPending(paneId, echo);
 			if (detail.paneId === paneId) {
 				pendingSends = pendingSends.filter((p) => p.id !== echo);
@@ -3238,7 +3267,7 @@
 	-->
 	{#if (wideScreen || prefs.value.workControl === 'header') && toolCount > 0 && !layout.tight}
 		<button
-			class="flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {showTools
+			class="tap-c flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {showTools
 				? 'border-working-halo bg-working-bg text-working'
 				: 'border-edge text-muted'}"
 			aria-label={showTools ? 'Hide tools' : 'Show tools'}
@@ -3253,7 +3282,7 @@
 	{/if}
 	{#if wideScreen}
 		<button
-			class="flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {prefs.value
+			class="tap-c flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {prefs.value
 				.showThinking
 				? 'border-working-halo bg-working-bg text-working'
 				: 'border-edge text-muted'}"
@@ -3266,7 +3295,7 @@
 	{/if}
 	{#if detail.status === 'working'}
 		<button
-			class="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-edge px-3 text-[13px] font-medium disabled:opacity-50"
+			class="tap-c flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-edge px-3 text-[13px] font-medium disabled:opacity-50"
 			disabled={stopping}
 			onclick={stop}
 		>
@@ -3287,7 +3316,7 @@
 		now was the AGENT — the workspace around it was read-only.
 	-->
 	<button
-		class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge text-faint"
+		class="tap-c-sq flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge text-faint"
 		aria-label="Pane and tab controls"
 		onclick={() => {
 			contextControlTarget = null;
@@ -3306,7 +3335,7 @@
 			else, so a toggle you set once gives way to it.
 		-->
 		<button
-			class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border {watched
+			class="tap-c-sq flex h-9 w-9 shrink-0 items-center justify-center rounded-full border {watched
 				? 'border-blocked-edge bg-blocked-bg text-blocked-ink'
 				: 'border-edge text-faint'}"
 			aria-label={watched ? 'Stop notifying on done' : 'Notify on every done'}
@@ -4155,12 +4184,12 @@
 					one keystroke apart and only one of them is undoable.
 				-->
 					<div
-						class="flex items-end gap-1.5 rounded-xl border p-2 {isShell
+						class="tap-composer flex items-end gap-1.5 rounded-xl border p-2 {isShell
 							? 'border-working bg-working-bg'
 							: 'border-edge bg-card'}"
 					>
 						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {showControls
+							class="tap-44 tap-c-sq flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {showControls
 								? 'bg-working-bg text-working'
 								: 'text-muted'}"
 							aria-label="Manual controls"
@@ -4170,7 +4199,7 @@
 							<Icon name="keyboard" size={19} />
 						</button>
 						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+							class="tap-44 tap-c-sq flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
 							aria-label="Attach files"
 							onclick={() => fileInput?.click()}
 						>
@@ -4233,7 +4262,7 @@
 						{#if speechSupported}
 							{#if dictating}
 								<button
-									class="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
+									class="tap-c flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
 									aria-label="Stop dictation"
 									onclick={toggleDictation}
 								>
@@ -4250,7 +4279,7 @@
 								</button>
 							{:else}
 								<button
-									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+									class="tap-44 tap-c-sq flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
 									aria-label="Dictate"
 									onclick={toggleDictation}
 								>
@@ -4259,7 +4288,7 @@
 							{/if}
 						{/if}
 						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
+							class="tap-44 tap-c-sq tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
 							attachments.length > 0
 								? 'bg-working'
 								: 'bg-idle-rail'}"
@@ -4361,15 +4390,20 @@
 				<div class="mt-2 flex flex-col gap-1.5">
 					{#each detail.picker.options as option (option.index)}
 						{@const sending = sendingIndex === option.index}
+						{@const ticked = shownChecked(
+							pendingTicks,
+							tickKey(detail.paneId, pickerKey, option.index),
+							option.checked === true
+						)}
 						<button
-							class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[14px] transition-opacity {busy &&
+							class="tap flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[14px] transition-opacity {busy &&
 							!sending
 								? 'opacity-40'
 								: ''} {sending ? 'animate-pulse' : ''} {detail.picker.multi
-								? option.selected
+								? ticked
 									? 'border border-working bg-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'
-								: option.selected
+								: option.selected || sending
 									? 'bg-ink text-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'}"
 							disabled={busy}
@@ -4378,9 +4412,9 @@
 						>
 							{#if detail.picker.multi}
 								<span
-									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[12px] {option.checked
+									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[12px] {ticked
 										? 'bg-working text-white'
-										: 'border-[1.5px] border-idle-rail'}">{option.checked ? '✓' : ''}</span
+										: 'border-[1.5px] border-idle-rail'}">{ticked ? '✓' : ''}</span
 								>
 							{:else if sending}
 								<!-- In place of the number, not beside it: the row must not
@@ -4403,7 +4437,7 @@
 				</div>
 				{#if detail.picker.multi}
 					<button
-						class="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-[14px] font-medium text-card disabled:opacity-50"
+						class="tap mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-[14px] font-medium text-card disabled:opacity-50"
 						disabled={busy}
 						onclick={() => answer(-1, undefined, true)}
 					>

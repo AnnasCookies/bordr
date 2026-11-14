@@ -98,6 +98,9 @@ export type SoundAlerts = 'off' | 'attention' | 'all';
 /** How a status shows in the sidebar — herdr's own `status_indicators`. */
 export type StatusIndicators = 'dot' | 'symbol' | 'text';
 
+/** How large the answer buttons are: normal, thumb-sized, or as big as a thumb pad. */
+export type TapSize = 'normal' | 'large' | 'huge';
+
 /**
  * Where a harness's own colour lands on its bubble.
  *
@@ -189,6 +192,8 @@ export interface Prefs {
 	 */
 	harnessAccent: HarnessAccent;
 	statusIndicators: StatusIndicators;
+	/** The least height of an answer option or button, so a thumb can hit it. */
+	tapSize: TapSize;
 	soundAlerts: SoundAlerts;
 	/** Collapse a run of tool-only turns into one expandable group. */
 	groupTools: boolean;
@@ -346,6 +351,7 @@ export const DEFAULTS: Prefs = {
 	showThinking: true,
 	harnessAccent: 'edge',
 	statusIndicators: 'dot',
+	tapSize: 'normal',
 	soundAlerts: 'attention',
 	groupTools: true,
 	bubbleFill: false,
@@ -434,6 +440,7 @@ const HEADER_MODELS: HeaderModel[] = ['off', 'model', 'model-effort'];
 const CLOCKS: ClockFormat[] = ['auto', 'h24', 'h12'];
 const ACCENTS: HarnessAccent[] = ['edge', 'tint', 'fill', 'off'];
 const INDICATORS: StatusIndicators[] = ['dot', 'symbol', 'text'];
+const TAP_SIZES: TapSize[] = ['normal', 'large', 'huge'];
 const SOUNDS: SoundAlerts[] = ['off', 'attention', 'all'];
 const FILL_STYLES: FillStyle[] = ['solid', 'gradient'];
 const GRADIENT_ENDS: GradientEnd[] = ['auto', 'harness', 'custom'];
@@ -504,6 +511,7 @@ export function normalisePrefs(raw: unknown): Prefs {
 		showThinking: bool(stored.showThinking, bool(stored.showWork, DEFAULTS.showThinking)),
 		harnessAccent: pick(stored.harnessAccent, ACCENTS, DEFAULTS.harnessAccent),
 		statusIndicators: pick(stored.statusIndicators, INDICATORS, DEFAULTS.statusIndicators),
+		tapSize: pick(stored.tapSize, TAP_SIZES, DEFAULTS.tapSize),
 		soundAlerts: pick(stored.soundAlerts, SOUNDS, DEFAULTS.soundAlerts),
 		groupTools: bool(stored.groupTools, DEFAULTS.groupTools),
 		bubbleFill: bool(stored.bubbleFill, DEFAULTS.bubbleFill),
