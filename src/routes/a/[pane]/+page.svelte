@@ -3274,7 +3274,7 @@
 				<Spinner size={12} label="Stopping" />
 			{:else}
 				<span
-					class="h-2 w-2 rounded-full bg-working ring-[3px] ring-working-halo"
+					class="h-2 w-2 rounded-full bg-status-working ring-[3px] ring-status-working-halo"
 					aria-hidden="true"
 				></span>
 			{/if}
@@ -3393,7 +3393,7 @@
 									? `run ${run.termination} · results missing`
 									: 'awaiting results'}</span
 							>
-							<span class="max-w-[10rem] truncate font-mono text-working">{run.name}</span>
+							<span class="max-w-[10rem] truncate font-mono text-status-working">{run.name}</span>
 							<span class="font-mono text-[10px] text-faint">{run.done}/{run.total}</span>
 						</span>
 					{/each}
@@ -3413,7 +3413,7 @@
 							{#if !sub.done && sub.workflow}
 								<span class="font-mono text-[10px] text-faint">no result recorded</span>
 							{:else if !sub.done}<Spinner size={11} label="running" />{/if}
-							<span class="font-mono {sub.done ? 'text-muted' : 'text-working'}"
+							<span class="font-mono {sub.done ? 'text-muted' : 'text-status-working'}"
 								>{sub.agentType}</span
 							>
 							<span class="max-w-[9rem] truncate text-muted">{sub.description}</span>
@@ -3908,7 +3908,7 @@
 									<div class="flex items-center gap-1.5 font-mono text-[11px] text-muted">
 										{#each [0, 1, 2] as n (n)}
 											<span
-												class="h-1 w-1 rounded-full bg-working motion-safe:animate-[bordr-pulse_1.2s_ease-in-out_infinite]"
+												class="h-1 w-1 rounded-full bg-status-working motion-safe:animate-[bordr-pulse_1.2s_ease-in-out_infinite]"
 												style="animation-delay: {n * 0.2}s; opacity: {1 - n * 0.35}"
 											></span>
 										{/each}

@@ -9,6 +9,8 @@ import {
 	isDirty,
 	nestWorktrees,
 	nestAgents,
+	familyStatus,
+	SECTION_LABEL,
 	spaceHue,
 	spaceInitial,
 	partitionAgents,
@@ -99,12 +101,12 @@ describe('compareAgentPriority', () => {
 });
 
 describe('sortAgents', () => {
-	it('orders by status then title by default', () => {
+	it('orders by status then title by default, in Herdr order: finished before running', () => {
 		expect(sortAgents(FLEET, 'status-title').map((a) => a.title)).toEqual([
-			'alpha',
-			'beta',
-			'delta',
-			'gamma'
+			'alpha', // blocked
+			'delta', // done
+			'beta', // working
+			'gamma' // idle
 		]);
 	});
 
@@ -148,7 +150,7 @@ describe('partitionAgents', () => {
 
 	it('groups by status in the documented order and omits empty statuses', () => {
 		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
-		expect(groups.map((g) => g.left)).toEqual(['working · 1', 'done · 1', 'idle · 1']);
+		expect(groups.map((g) => g.left)).toEqual(['Done · 1', 'Working · 1', 'Idle · 1']);
 	});
 
 	it('groups by harness alphabetically', () => {
@@ -506,5 +508,65 @@ describe('space avatars', () => {
 		expect(spaceInitial('ccd-platform')).toBe('C');
 		expect(spaceInitial('~')).toBe('·');
 		expect(spaceInitial('_9lives')).toBe('9');
+	});
+});
+
+describe("Herdr's order and names", () => {
+	it('breaks a tie on rank by how recently the status changed, then by seq', () => {
+		const rows = [
+			{ id: 'old', status: 'working', seq: 9, since: 100 },
+			{ id: 'new', status: 'working', seq: 1, since: 200 },
+			{ id: 'unknown-since', status: 'working', seq: 5 }
+		];
+		expect(rows.sort(compareAgentPriority).map((r) => r.id)).toEqual([
+			'new',
+			'old',
+			'unknown-since'
+		]);
+	});
+
+	it('names the sections the way Herdr does', () => {
+		expect(['blocked', 'done', 'working', 'idle'].map((s) => SECTION_LABEL[s])).toEqual([
+			'Needs you',
+			'Done',
+			'Working',
+			'Idle'
+		]);
+	});
+
+	it('never calls a sub-agent done', () => {
+		expect(familyStatus({ status: 'done', parentPaneId: 'p' })).toBe('idle');
+		expect(familyStatus({ status: 'done' })).toBe('done');
+		expect(familyStatus({ status: 'working', parentPaneId: 'p' })).toBe('working');
+	});
+});
+
+describe('partitionAgents with sub-agents', () => {
+	const fleet = [
+		agent({ paneId: 'p', title: 'parent', status: 'idle', seq: 1 }),
+		agent({ paneId: 'k1', title: 'kid-working', status: 'working', seq: 2, parentPaneId: 'p' }),
+		agent({ paneId: 'k2', title: 'kid-done', status: 'done', seq: 3, parentPaneId: 'p' }),
+		agent({ paneId: 'solo', title: 'solo', status: 'idle', seq: 4 })
+	];
+
+	it('puts a family in the group of its most urgent member, kids underneath, listed once', () => {
+		const { groups } = partitionAgents(fleet, 'status', 'status-title');
+		expect(groups.map((g) => g.left)).toEqual(['Working · 1', 'Idle · 1']);
+		expect(groups[0].agents.map((a) => a.paneId)).toEqual(['p']);
+		expect(groups[0].kids?.p.map((k) => [k.agent.paneId, k.depth])).toEqual([
+			['k1', 1],
+			['k2', 1]
+		]);
+		const everywhere = groups.flatMap((g) => g.agents.map((a) => a.paneId));
+		expect(everywhere).toEqual(['p', 'solo']);
+	});
+
+	it('swipes through the kids straight after their parent', () => {
+		expect(flatOrder(fleet, 'status', 'status-title')).toEqual(['p', 'k1', 'k2', 'solo']);
+	});
+
+	it('leaves agents with no parent link exactly as before', () => {
+		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
+		expect(groups.every((g) => g.kids === undefined)).toBe(true);
 	});
 });

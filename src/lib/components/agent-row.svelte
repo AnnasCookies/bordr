@@ -53,7 +53,7 @@
 				{agentTitle(agent.title, agent.workspaceLabel, agent.paneId, agent.agent)}
 			</span>
 			{#if unread}
-				<span class="h-[7px] w-[7px] shrink-0 rounded-full bg-working" aria-label="unread"></span>
+				<span class="h-[7px] w-[7px] shrink-0 rounded-full bg-done" aria-label="unread"></span>
 			{/if}
 			{#if prefs.value.listDetail && agent.focused}
 				<!-- herdr says which pane the terminal itself is on; it is the one

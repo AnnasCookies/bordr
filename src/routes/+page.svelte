@@ -11,12 +11,14 @@
 		collapseHome,
 		holdsAnswer,
 		partitionAgents,
+		SECTION_LABEL,
 		pickerKey,
 		rollupCounts,
 		type AnsweredMark
 	} from '#lib/grouping.js';
 	import { harnessText, STATUS_INK, STATUS_RAIL } from '#lib/theme.js';
 	import AgentRow from '#lib/components/agent-row.svelte';
+	import ChildRow from '#lib/components/child-row.svelte';
 	import ConnectionBanner from '#lib/components/connection-banner.svelte';
 	import InstallPrompt from '#lib/components/install-prompt.svelte';
 	import AppHeader from '#lib/components/app-header.svelte';
@@ -290,7 +292,9 @@
 					{blocked} blocked
 				</span>
 			{:else if working > 0}
-				<span class="rounded-md bg-working-bg px-2 py-[3px] text-xs font-medium text-working">
+				<span
+					class="rounded-md bg-status-working-bg px-2 py-[3px] text-xs font-medium text-status-working"
+				>
 					{working} working
 				</span>
 			{/if}
@@ -516,7 +520,9 @@
 
 				{#if split.blocked.length > 0}
 					<div class="mb-1.5 flex items-center gap-2">
-						<h2 class="font-mono text-[11px] text-blocked-ink">needs you</h2>
+						<h2 class="font-mono text-[11px] text-blocked-ink">
+							{SECTION_LABEL.blocked} · {split.blocked.length}
+						</h2>
 						<span class="h-px flex-1 bg-blocked-edge"></span>
 					</div>
 					<ul class="mb-4 grid grid-cols-1 gap-1.5 lg:grid-cols-2">
@@ -664,6 +670,9 @@
 						{#each group.agents as agent (agent.paneId)}
 							<li class="min-w-0">
 								<AgentRow {agent} unread={unread(agent)} preview={previewOf(agent)} {query} />
+								{#each group.kids?.[agent.paneId] ?? [] as kid (kid.agent.paneId)}
+									<ChildRow agent={kid.agent} depth={kid.depth} last={kid.last} />
+								{/each}
 							</li>
 						{/each}
 					</ul>

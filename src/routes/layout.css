@@ -83,17 +83,26 @@
 	--key-ink: #374151;
 	--ring: rgba(0, 0, 0, 0.1);
 
-	--blocked: #d97706;
-	--blocked-ink: #b45309;
-	--blocked-bg: #fff7e6;
-	--blocked-surface: #fffaf0;
-	--blocked-edge: #f1d59b;
+	/* Status colours are Herdr's, read from its paper theme (theme().working etc.). */
+	--blocked: #c93c2c;
+	--blocked-ink: #c93c2c;
+	--blocked-bg: #fbece9; /* derived */
+	--blocked-surface: #fdf3f1; /* derived */
+	--blocked-edge: #ecbbb5; /* derived */
 
+	/*
+	 * --working is bordr's accent (links, tabs, focus, selection), as it always
+	 * was. Herdr keeps accent and working apart, and so does this: the colour
+	 * that means "this agent is working" is --status-working.
+	 */
 	--working: #3558e6;
 	--working-bg: #e5ebff;
 	--working-halo: #dfe6ff;
+	--status-working: #9a6700;
+	--status-working-bg: #f3ede0; /* derived */
+	--status-working-halo: #ede4d1; /* derived */
 
-	--done: #16a34a;
+	--done: #2f6fe4;
 	/*
 	 * The connection's own colours, deliberately NOT the agent statuses.
 	 * Both sit in the same bar: a green dot meaning "the stream is fine" next
@@ -104,7 +113,7 @@
 	 */
 	--net-live: #0d9488;
 	--net-stale: #7c3aed;
-	--done-bg: #dcfce7; /* derived */
+	--done-bg: #e6eefc; /* derived */
 
 	--idle-rail: #d9dde3;
 	--idle-ink: #9ca3af;
@@ -160,20 +169,24 @@
 	--key-ink: #d4d4d4; /* derived */
 	--ring: rgba(255, 255, 255, 0.15);
 
-	--blocked: #f59e0b;
-	--blocked-ink: #f59e0b;
-	--blocked-bg: #1c1710;
-	--blocked-surface: #1c1710;
-	--blocked-edge: #4a3a18; /* derived */
+	/* Herdr's graphite theme: theme().working, .blocked and .done. */
+	--blocked: #f0705f;
+	--blocked-ink: #f0705f;
+	--blocked-bg: #2d201e; /* derived */
+	--blocked-surface: #2d201e; /* derived */
+	--blocked-edge: #583230; /* derived */
 
 	--working: #60a5fa;
 	--working-bg: #1a2340; /* derived */
 	--working-halo: #1e2e52; /* derived */
+	--status-working: #e5c07b;
+	--status-working-bg: #342f25; /* derived */
+	--status-working-halo: #3c3529; /* derived */
 
-	--done: #22c55e;
+	--done: #76a8ff;
 	--net-live: #2dd4bf;
 	--net-stale: #a78bfa;
-	--done-bg: #10231a; /* derived */
+	--done-bg: #242b38; /* derived */
 
 	--idle-rail: #404040;
 	--idle-ink: #737373;
@@ -224,6 +237,9 @@
 	--color-working: var(--working);
 	--color-working-bg: var(--working-bg);
 	--color-working-halo: var(--working-halo);
+	--color-status-working: var(--status-working);
+	--color-status-working-bg: var(--status-working-bg);
+	--color-status-working-halo: var(--status-working-halo);
 
 	--color-done: var(--done);
 	--color-net-live: var(--net-live);

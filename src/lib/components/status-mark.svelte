@@ -23,11 +23,40 @@
 </script>
 
 {#if prefs.value.statusIndicators === 'dot'}
+	<!--
+		Herdr's own marks: a spinning ring in the working colour, a solid dot for
+		done, a hollow ring for idle, and a red "!" badge for an agent that needs
+		you. Each sits in one fixed cell so titles stay in a column.
+	-->
 	<span
-		class="shrink-0 rounded-full {live ? (STATUS_RAIL[status] ?? 'bg-idle-rail') : 'bg-edge'}"
-		style="width:{size * 0.6}px; height:{size * 0.6}px"
+		class="inline-flex shrink-0 items-center justify-center"
+		style="width:{size}px; height:{size}px"
 		aria-hidden="true"
-	></span>
+	>
+		{#if live && status === 'working'}
+			<span
+				class="inline-block rounded-full border-2 motion-safe:animate-spin"
+				style="width:{size}px; height:{size}px;
+					border-color: color-mix(in srgb, var(--status-working) 25%, transparent);
+					border-top-color: var(--status-working)"
+			></span>
+		{:else if live && status === 'blocked'}
+			<span
+				class="flex items-center justify-center rounded-[4px] bg-blocked-bg font-mono font-bold text-blocked-ink"
+				style="width:{size + 4}px; height:{size + 4}px; font-size:{size}px; line-height:1">!</span
+			>
+		{:else if live && status === 'idle'}
+			<span
+				class="rounded-full border-[1.5px] border-idle-ink"
+				style="width:{size * 0.7}px; height:{size * 0.7}px"
+			></span>
+		{:else}
+			<span
+				class="rounded-full {live ? (STATUS_RAIL[status] ?? 'bg-idle-rail') : 'bg-edge'}"
+				style="width:{size * 0.6}px; height:{size * 0.6}px"
+			></span>
+		{/if}
+	</span>
 {:else if prefs.value.statusIndicators === 'symbol'}
 	<span
 		class="shrink-0 text-center font-mono leading-none {STATUS_INK[key] ?? 'text-faint'}"

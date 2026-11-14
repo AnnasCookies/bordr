@@ -10,14 +10,16 @@
 		agentTitle,
 		compareAgentPriority,
 		nestAgents,
+		familyStatus,
 		nestWorktrees,
+		SECTION_LABEL,
 		spaceHue,
 		spaceInitial
 	} from '#lib/grouping.js';
 	import { agentStore } from '#lib/agents.svelte.js';
 	import { prefs, type AgentOrder } from '#lib/prefs.svelte.js';
 	import { followPointer } from '#lib/pointer-drag.js';
-	import { harnessText } from '#lib/theme.js';
+	import { harnessText, STATUS_INK } from '#lib/theme.js';
 	import HarnessMark from './harness-mark.svelte';
 	import PreviewText from './preview-text.svelte';
 	import { tabName } from '#lib/tab-label.js';
@@ -161,42 +163,36 @@
 	 * Panes carry no parent on the TUI backend, so there every family is one row.
 	 */
 	const families = $derived.by(() => {
-		const status = (pane: Row) => {
-			const s = (live.get(pane.paneId) ?? pane).status;
-			return pane.parentPaneId && s === 'done' ? 'idle' : s;
-		};
 		if (prefs.value.agentOrder === 'grouped') return nestAgents(allPanes);
-		return nestAgents(allPanes, (a, b) =>
-			compareAgentPriority(
-				{ status: status(a), seq: live.get(a.paneId)?.seq ?? 0 },
-				{ status: status(b), seq: live.get(b.paneId)?.seq ?? 0 }
-			)
-		);
+		const rank = (pane: Row) => ({
+			status: familyStatus({
+				status: (live.get(pane.paneId) ?? pane).status,
+				parentPaneId: pane.parentPaneId
+			}),
+			seq: live.get(pane.paneId)?.seq ?? 0,
+			since: agentStore.changedAt[pane.paneId] ?? 0
+		});
+		return nestAgents(allPanes, (a, b) => compareAgentPriority(rank(a), rank(b)));
 	});
-
-	/** Herdr's section names for the attention queue. */
-	const SECTION: Record<string, string> = {
-		blocked: 'Needs you',
-		done: 'Done',
-		working: 'Working',
-		idle: 'Idle'
-	};
 
 	/** Consecutive families under one header: a status in priority order, a space in grouped. */
 	const sections = $derived.by(() => {
 		const byPriority = prefs.value.agentOrder === 'priority';
-		const out: { key: string; label: string; families: typeof families }[] = [];
+		const out: { key: string; label: string; status?: string; families: typeof families }[] = [];
 		for (const family of families) {
 			const pane = byPriority ? family.urgent : family.root;
 			const key = byPriority
-				? ((live.get(pane.paneId)?.status ?? pane.status) as string)
+				? familyStatus({
+						status: live.get(pane.paneId)?.status ?? pane.status,
+						parentPaneId: pane.parentPaneId
+					})
 				: `${pane.machine}/${pane.workspaceId}`;
 			const label = byPriority
-				? (SECTION[key] ?? 'Other')
+				? (SECTION_LABEL[key] ?? 'Other')
 				: `${pane.machine ? `${pane.machine} · ` : ''}${pane.workspaceLabel}`;
 			const last = out.at(-1);
 			if (last?.key === key) last.families.push(family);
-			else out.push({ key, label, families: [family] });
+			else out.push({ key, label, status: byPriority ? key : undefined, families: [family] });
 		}
 		return out;
 	});
@@ -638,7 +634,12 @@
 				<span class="w-2 shrink-0 font-mono text-[9px] text-faint" aria-hidden="true"
 					>{closed ? '▶' : '▼'}</span
 				>
-				<span class="min-w-0 truncate">{section.label}</span>
+				<!-- Herdr colours the name by its status and leaves the count dim. -->
+				<span
+					class="min-w-0 truncate font-medium {section.status
+						? (STATUS_INK[section.status] ?? '')
+						: ''}">{section.label}</span
+				>
 				<span class="shrink-0 font-mono text-[10px] text-faint">{section.families.length}</span>
 			</button>
 

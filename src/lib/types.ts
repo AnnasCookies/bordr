@@ -34,6 +34,11 @@ export interface AgentSummary {
 	 */
 	tabLabel: string;
 	/**
+	 * The agent that started this one, when herdr-core says so. Absent on the
+	 * TUI backend and for anything not started by another agent.
+	 */
+	parentPaneId?: string;
+	/**
 	 * One line of "what is this pane doing" for the list row. Filled by the
 	 * projector; the list falls back to the cwd when no adapter matched.
 	 */
