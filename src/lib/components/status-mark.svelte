@@ -22,24 +22,37 @@
 	const key = $derived(live ? status : 'unknown');
 </script>
 
-{#if prefs.value.statusIndicators === 'dot'}
+{#if prefs.value.statusIndicators === 'text'}
+	<span
+		class="shrink-0 truncate font-mono {STATUS_INK[key] ?? 'text-faint'}"
+		style="font-size:{size - 0.5}px"
+		aria-hidden="true">{STATUS_WORD[key] ?? 'shell'}</span
+	>
+{:else}
 	<!--
-		Herdr's own marks: a spinning ring in the working colour, a solid dot for
-		done, a hollow ring for idle, and a red "!" badge for an agent that needs
-		you. Each sits in one fixed cell so titles stay in a column.
+		Herdr's marks. Working is always the spinning ring in the working colour,
+		whichever of dot or symbol you chose, because a still glyph cannot say
+		"busy right now". The rest follow the choice: dots are a solid dot for
+		done, a hollow ring for idle and a red "!" badge for an agent that needs
+		you; symbols keep their shapes. One fixed cell, so titles stay in a column.
 	-->
 	<span
 		class="inline-flex shrink-0 items-center justify-center"
-		style="width:{size}px; height:{size}px"
+		style="width:{size + 4}px; height:{size + 4}px"
 		aria-hidden="true"
 	>
 		{#if live && status === 'working'}
 			<span
 				class="inline-block rounded-full border-2 motion-safe:animate-spin"
-				style="width:{size}px; height:{size}px;
+				style="width:{size + 3}px; height:{size + 3}px;
 					border-color: color-mix(in srgb, var(--status-working) 25%, transparent);
 					border-top-color: var(--status-working)"
 			></span>
+		{:else if prefs.value.statusIndicators === 'symbol'}
+			<span
+				class="text-center font-mono leading-none {STATUS_INK[key] ?? 'text-faint'}"
+				style="font-size:{size + 1}px">{STATUS_SYMBOL[key] ?? '·'}</span
+			>
 		{:else if live && status === 'blocked'}
 			<span
 				class="flex items-center justify-center rounded-[4px] bg-blocked-bg font-mono font-bold text-blocked-ink"
@@ -48,25 +61,13 @@
 		{:else if live && status === 'idle'}
 			<span
 				class="rounded-full border-[1.5px] border-idle-ink"
-				style="width:{size * 0.7}px; height:{size * 0.7}px"
+				style="width:{size * 0.8}px; height:{size * 0.8}px"
 			></span>
 		{:else}
 			<span
 				class="rounded-full {live ? (STATUS_RAIL[status] ?? 'bg-idle-rail') : 'bg-edge'}"
-				style="width:{size * 0.6}px; height:{size * 0.6}px"
+				style="width:{size * 0.7}px; height:{size * 0.7}px"
 			></span>
 		{/if}
 	</span>
-{:else if prefs.value.statusIndicators === 'symbol'}
-	<span
-		class="shrink-0 text-center font-mono leading-none {STATUS_INK[key] ?? 'text-faint'}"
-		style="width:{size}px; font-size:{size}px"
-		aria-hidden="true">{STATUS_SYMBOL[key] ?? '·'}</span
-	>
-{:else}
-	<span
-		class="shrink-0 truncate font-mono {STATUS_INK[key] ?? 'text-faint'}"
-		style="font-size:{size - 0.5}px"
-		aria-hidden="true">{STATUS_WORD[key] ?? 'shell'}</span
-	>
 {/if}
