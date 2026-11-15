@@ -223,7 +223,28 @@
 		}, 10_000);
 	}
 
-	async function answer(agent: AgentSummary, index: number) {
+	/** Boxes tapped while an earlier tick was still going out, in tap order. */
+	let tickQueue = $state<Array<{ agent: AgentSummary; index: number }>>([]);
+
+	async function answer(agent: AgentSummary, index: number, queued = false) {
+		const box = agent.picker?.options?.find((o) => o.index === index);
+		if (
+			answering === agent.paneId &&
+			agent.picker?.multi &&
+			box?.checked !== undefined &&
+			!queued
+		) {
+			// Another box while one is going out: shown now, sent after it, in order.
+			const key = tickKey(agent.paneId, pickerKey(agent.picker), index);
+			pendingTicks = withTick(
+				pendingTicks,
+				key,
+				!shownChecked(pendingTicks, key, box.checked === true)
+			);
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, key)), TICK_HOLD_MS);
+			tickQueue = [...tickQueue, { agent, index }];
+			return;
+		}
 		// A second tap while the first is in flight sends a SECOND keystroke to a
 		// terminal, not merely a repeat request. `disabled` lands a tick later
 		// than a fast double-tap does, so the guard has to be here too.
@@ -232,8 +253,11 @@
 		answeringIndex = index;
 		const scope = agent.readScope ?? '';
 		// A checkbox flips on the spot; anything else is shown as pressed by the row.
-		const tick = agent.picker?.multi ? tickKey(agent.paneId, pickerKey(agent.picker), index) : null;
-		if (tick) {
+		const tick =
+			agent.picker?.multi && box?.checked !== undefined
+				? tickKey(agent.paneId, pickerKey(agent.picker), index)
+				: null;
+		if (tick && !queued) {
 			const option = agent.picker?.options?.find((o) => o.index === index);
 			pendingTicks = withTick(
 				pendingTicks,
@@ -295,6 +319,19 @@
 		if (tick && !sent) pendingTicks = withoutTick(pendingTicks, tick);
 		answering = '';
 		answeringIndex = -1;
+		const next = sent ? tickQueue.find((q) => q.agent.paneId === agent.paneId) : undefined;
+		if (next) {
+			tickQueue = tickQueue.filter((q) => q !== next);
+			void answer(next.agent, next.index, true);
+		} else {
+			for (const q of tickQueue.filter((q) => q.agent.paneId === agent.paneId)) {
+				pendingTicks = withoutTick(
+					pendingTicks,
+					tickKey(q.agent.paneId, pickerKey(q.agent.picker), q.index)
+				);
+			}
+			tickQueue = tickQueue.filter((q) => q.agent.paneId !== agent.paneId);
+		}
 	}
 
 	const GROUP_CHIPS: Array<{ v: GroupBy; l: string }> = [
@@ -628,11 +665,13 @@
 															multi ? ticked : sending || (answering !== agent.paneId && i === 0)
 														)
 															? 'bg-ink text-card'
-															: 'bg-chip text-ink'} {answering === agent.paneId && !sending
+															: 'bg-chip text-ink'} {answering === agent.paneId &&
+														!sending &&
+														!multi
 															? 'opacity-40'
 															: ''} {sending ? 'animate-pulse' : ''}"
 														aria-pressed={multi ? ticked : undefined}
-														disabled={answering === agent.paneId}
+														disabled={answering === agent.paneId && !multi}
 														onclick={() =>
 															// A write-in row needs text, and the composer is on the
 															// conversation: answering it from here confirmed it empty.

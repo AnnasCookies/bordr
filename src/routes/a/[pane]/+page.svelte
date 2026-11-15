@@ -357,6 +357,8 @@
 	 * the box sat unchanged for seconds and the next tap un-ticked it.
 	 */
 	let pendingTicks = $state<PendingTicks>({});
+	/** Boxes tapped while an earlier tick was still going out, in tap order. */
+	let tickQueue = $state<number[]>([]);
 	let stopping = $state(false);
 
 	/**
@@ -2280,10 +2282,34 @@
 		index: number,
 		text?: string,
 		submit = false,
-		target?: TerminalAnswerTarget
+		target?: TerminalAnswerTarget,
+		queued = false
 	): Promise<boolean> {
 		const paneId = target?.paneId ?? detail.paneId;
 		const scope = target?.scope ?? detail.readScope ?? '';
+		// A tap on another box while one is still going out is kept, not dropped:
+		// ticks are relative key presses, so they go one after another in order.
+		if (
+			busy &&
+			!target &&
+			!submit &&
+			text === undefined &&
+			index >= 0 &&
+			detail.picker?.multi &&
+			detail.picker.options.find((o) => o.index === index)?.checked !== undefined &&
+			paneId === detail.paneId
+		) {
+			const tick = tickKey(paneId, pickerIdentity(detail.picker), index);
+			const chose = detail.picker.options.find((o) => o.index === index);
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, chose?.checked === true)
+			);
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+			tickQueue = [...tickQueue, index];
+			return false;
+		}
 		if (
 			busy ||
 			paneId !== detail.paneId ||
@@ -2318,10 +2344,10 @@
 		const echo = echoesAnswer(picker) ? ++pendingSeq : null;
 		// A checkbox flips on the spot. Taken back below if the send does not go.
 		const tick =
-			picker?.multi && !submit && text === undefined && index >= 0
+			picker?.multi && !submit && text === undefined && index >= 0 && chose?.checked !== undefined
 				? tickKey(paneId, dialog, index)
 				: null;
-		if (tick) {
+		if (tick && !queued) {
 			pendingTicks = withTick(
 				pendingTicks,
 				tick,
@@ -2425,6 +2451,17 @@
 			sendingScope = '';
 		}
 		refreshSoon();
+		const next = ok ? tickQueue[0] : undefined;
+		if (next !== undefined) {
+			tickQueue = tickQueue.slice(1);
+			void answer(next, undefined, false, undefined, true);
+		} else {
+			// A failed tick ends the run: what is left was a guess on top of it.
+			for (const i of tickQueue) {
+				pendingTicks = withoutTick(pendingTicks, tickKey(paneId, dialog, i));
+			}
+			tickQueue = [];
+		}
 		return ok;
 	}
 
@@ -4399,7 +4436,8 @@
 						)}
 						<button
 							class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[14px] transition-opacity {busy &&
-							!sending
+							!sending &&
+							!detail.picker.multi
 								? 'opacity-40'
 								: ''} {sending ? 'animate-pulse' : ''} {detail.picker.multi
 								? ticked
@@ -4408,11 +4446,11 @@
 								: option.selected || sending
 									? 'bg-ink text-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'}"
-							disabled={busy}
+							disabled={busy && !detail.picker.multi}
 							aria-pressed={option.writeIn ? writeIn?.index === option.index : undefined}
 							onclick={() => (option.writeIn ? startWriteIn(option) : answer(option.index))}
 						>
-							{#if detail.picker.multi}
+							{#if detail.picker.multi && option.checked !== undefined}
 								<span
 									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[12px] {ticked
 										? 'bg-working text-white'
