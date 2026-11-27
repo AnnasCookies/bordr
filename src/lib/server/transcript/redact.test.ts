@@ -87,6 +87,17 @@ describe('redactSecrets', () => {
 			`CTXC_API_TOKEN is missing\nsha256 ${SECRET}`
 		);
 	});
+
+	it('stays fast on long runs of key characters, and still finds the secret after them', () => {
+		// Base64, hashes and minified code are long runs of [a-z0-9_-]. Unbounded,
+		// the key pattern retried each run from every position: seconds per poll.
+		const blob = 'tokenAbc_123-'.repeat(20_000);
+		const started = performance.now();
+		const out = redactSecrets(`${blob}\nMY_SERVICE_API_KEY=${SECRET}`);
+		expect(performance.now() - started).toBeLessThan(500);
+		expect(out).toContain('MY_SERVICE_API_KEY=[REDACTED]');
+		expect(out).not.toContain(SECRET);
+	});
 });
 
 describe('withSecretRedaction', () => {

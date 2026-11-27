@@ -3,10 +3,13 @@ import type { Adapter, Block, EditDiff, Message, ToolResult } from './types';
 
 const PRIVATE_KEY_BLOCK = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g;
 const PRIVATE_KEY_TAIL = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*$/g;
+// The key part starts only where a run of key characters starts, and is bounded:
+// unbounded on both sides, a long base64 or hash run was retried from every
+// position, and a 1 MB transcript took seconds to redact on every poll.
 const QUOTED_SECRET_PREFIX =
-	/((?:\\*["'])?(?:[a-z0-9_-]*(?:token|secret|password|passwd|api[-_]?key|private[-_]?key)[a-z0-9_-]*|authorization)(?:\\*["'])?\s*[:=]\s*)(\\*)(["'])/gi;
+	/((?:\\*["'])?(?:(?<![a-z0-9_-])[a-z0-9_-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|private[-_]?key)[a-z0-9_-]{0,64}|authorization)(?:\\*["'])?\s*[:=]\s*)(\\*)(["'])/gi;
 const SECRET_ASSIGNMENT =
-	/((?:\\*["'])?(?:[a-z0-9_-]*(?:token|secret|password|passwd|api[-_]?key|private[-_]?key)[a-z0-9_-]*|authorization)(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?)((?!\[REDACTED\])[^\s\\"',}\]]+)((?:\\*["'])?)/gi;
+	/((?:\\*["'])?(?:(?<![a-z0-9_-])[a-z0-9_-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|private[-_]?key)[a-z0-9_-]{0,64}|authorization)(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?)((?!\[REDACTED\])[^\s\\"',}\]]+)((?:\\*["'])?)/gi;
 const AUTHORIZATION_HEADER = /(\bAuthorization\s*:\s*)(?!\\*["'])[^\r\n]+/gi;
 const BEARER = /(\bBearer\s+)[a-z0-9._~+/=-]{16,}/gi;
 const SECRET_KEY_PART = /(?:token|secret|password|passwd|apikey|privatekey)/;
