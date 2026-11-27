@@ -8,57 +8,32 @@
 	import { agentStore } from '#lib/agents.svelte.js';
 	import ConnectionBanner, { type Connection } from '#lib/components/connection-banner.svelte';
 	import TabBar from '#lib/components/tab-bar.svelte';
-	import { linkLabel, median, type Link } from '#lib/link.js';
+	import { linkLabel, type Link } from '#lib/link.js';
+	import { linkStore } from '#lib/link.svelte.js';
 
 	const store = agentStore;
 	/** Ticks so the "last event" age counts up rather than freezing on load. */
 	let now = $state(Date.now());
 
 	/** How this device reaches the bordr machine, and how long a round trip takes. */
-	let link = $state<Link | null>(null);
-	let rtts = $state<number[]>([]);
-	const latest = $derived(rtts.at(-1));
+	const link = $derived(linkStore.link);
+	const rtts = $derived(linkStore.rtts);
+	const latest = $derived(linkStore.latest);
 	const best = $derived(rtts.length ? Math.min(...rtts) : undefined);
 	const worst = $derived(rtts.length ? Math.max(...rtts) : undefined);
-
-	async function ping(): Promise<number> {
-		const started = performance.now();
-		await fetch('/api/link/ping', { cache: 'no-store' });
-		return performance.now() - started;
-	}
-
-	/** Three pings one after another, the middle one kept: a single slow packet is noise. */
-	async function measure() {
-		if (document.hidden) return;
-		try {
-			const samples = [await ping(), await ping(), await ping()];
-			rtts = [...rtts.slice(-19), Math.round(median(samples))];
-		} catch {
-			// Offline for a moment: the connection card above already says so.
-		}
-	}
-
-	async function loadLink() {
-		if (document.hidden) return;
-		try {
-			const res = await fetch('/api/link', { cache: 'no-store' });
-			if (res.ok) link = await res.json();
-		} catch {
-			// Keep the last answer.
-		}
-	}
 
 	onMount(() => {
 		store.start();
 		const timer = setInterval(() => (now = Date.now()), 1000);
-		void measure();
-		void loadLink();
-		const pinger = setInterval(() => void measure(), 5000);
-		const looker = setInterval(() => void loadLink(), 10_000);
+		linkStore.start();
+		// The header pill asks for the path every 30 seconds; this page is
+		// where you come to watch it, so it asks more often while open.
+		void linkStore.refresh();
+		const looker = setInterval(() => void linkStore.refresh(), 10_000);
 		return () => {
 			clearInterval(timer);
-			clearInterval(pinger);
 			clearInterval(looker);
+			linkStore.stop();
 			store.stop();
 		};
 	});
