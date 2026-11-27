@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { cachedPanes, recall, remember } from '#lib/last-seen.js';
+	import { panesStore } from '#lib/panes.svelte.js';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { showBackArrow, touchPoints } from '#lib/header-chrome.js';
 	import Icon from './icon.svelte';
-	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { agentTitle, compareAgentPriority, nestWorktrees } from '#lib/grouping.js';
 	import { agentStore } from '#lib/agents.svelte.js';
@@ -54,8 +54,10 @@
 		)
 	);
 
-	let workspaces = $state<WorkspaceNode[]>([]);
-	let machines = $state<MachineStatus[]>([]);
+	/** Last visit's tree, shown until the first poll answers. */
+	let cached = $state<WorkspaceNode[]>([]);
+	const workspaces = $derived(panesStore.value?.workspaces ?? cached);
+	const machines = $derived<MachineStatus[]>(panesStore.value?.machines ?? []);
 	/**
 	 * Machines herdr knows about that bordr has not been allowed to reach.
 	 *
@@ -66,36 +68,22 @@
 	 * default and a silent one: the sidebar simply stopped listing machines,
 	 * with the reason in a file the app never mentions.
 	 */
-	let offered = $state<string[]>([]);
-
-	async function load() {
-		try {
-			const res = await fetch('/api/panes');
-			if (!res.ok) return;
-			const body = await res.json();
-			workspaces = body.workspaces ?? [];
-			machines = body.machines ?? [];
-			offered = body.offered ?? [];
-			remember('panes', { workspaces });
-		} catch {
-			// A failed poll keeps the last tree rather than blanking it.
-		}
-	}
+	const offered = $derived(panesStore.value?.offered ?? []);
 
 	$effect(() => {
 		// Last time's tree while the first answer is on its way. In an effect,
 		// not the initial state: the server rendered it empty and hydration
 		// must find the same.
-		// untracked, or each poll result re-runs this effect and restarts the poll.
-		if (untrack(() => workspaces.length) === 0) {
-			const last = cachedPanes(recall<unknown>('panes'));
-			if (last) workspaces = last.workspaces;
-		}
-		void load();
-		// The tree changes when panes open and close, far less often than a
-		// status flips — a slow beat is plenty and costs one call.
-		const timer = setInterval(() => void load(), 5000);
-		return () => clearInterval(timer);
+		const last = cachedPanes(recall<unknown>('panes'));
+		if (last) cached = last.workspaces;
+		// One shared poll: the tab bar and the split layout read the same tree.
+		panesStore.start();
+		return () => panesStore.stop();
+	});
+
+	$effect(() => {
+		const tree = panesStore.value?.workspaces;
+		if (tree) remember('panes', { workspaces: tree });
 	});
 
 	/**

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { panesStore } from '#lib/panes.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -172,26 +173,21 @@
 		prefs.value.splitPanes && viewportTab && viewportTab.paneCount > 1 ? viewportTab : undefined
 	);
 
-	async function loadLayout() {
-		try {
-			const res = await fetch('/api/panes');
-			if (res.ok) {
-				const next: WorkspaceNode[] = (await res.json()).workspaces ?? [];
-				const fingerprint = splitLayoutFingerprint(next);
-				if (fingerprint !== layoutFingerprint) {
-					layoutFingerprint = fingerprint;
-					workspaces = next;
-				}
-			}
-		} catch {
-			// Keep the last layout rather than collapsing the split mid-turn.
-		}
-	}
-
 	$effect(() => {
-		void loadLayout();
-		const timer = setInterval(() => void loadLayout(), 5000);
-		return () => clearInterval(timer);
+		panesStore.start();
+		return () => panesStore.stop();
+	});
+
+	// The shared tree, taken only when the split geometry changed: a new
+	// workspaces array on every poll would rebuild the split for nothing.
+	$effect(() => {
+		const next = panesStore.value?.workspaces;
+		if (!next) return;
+		const fingerprint = splitLayoutFingerprint(next);
+		if (fingerprint !== layoutFingerprint) {
+			layoutFingerprint = fingerprint;
+			workspaces = next;
+		}
 	});
 
 	/**
