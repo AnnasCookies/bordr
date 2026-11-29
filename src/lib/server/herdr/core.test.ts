@@ -20,6 +20,7 @@ import {
 	claudeSessionId,
 	openTranscript,
 	remotePiSession,
+	agentInFront,
 	agentKind,
 	agentStatus,
 	placements,
@@ -30,6 +31,7 @@ import {
 } from './core';
 import { HerdrRequestError } from './client';
 import {
+	agentBehind,
 	agyConversation,
 	agyLogConversation,
 	piSessionByStart,
@@ -254,6 +256,46 @@ describe('judgeCompatibility on core', () => {
 			}
 		);
 		expect(judgeCompatibility({ backend: 'core', generation: 2 }).level).toBe('incompatible');
+	});
+});
+
+describe('agent behind the foreground', () => {
+	// A fake /proc: shell 10 -> python3 wrapper 11 -> claude 12, and a plain shell 20.
+	const proc = mkdtempSync(join(tmpdir(), 'bordr-proc-'));
+	const task = (pid: number, children: number[], argv: string[]) => {
+		mkdirSync(join(proc, String(pid), 'task', String(pid)), { recursive: true });
+		writeFileSync(join(proc, String(pid), 'task', String(pid), 'children'), children.join(' '));
+		writeFileSync(join(proc, String(pid), 'cmdline'), argv.join('\0') + '\0');
+	};
+	task(10, [11], ['/usr/bin/bash']);
+	task(11, [12], ['python3', '/home/u/bin/launch-agent.py', 'claude']);
+	task(12, [], ['/home/u/.local/bin/claude', '--resume', 'abc']);
+	task(20, [], ['/usr/bin/bash']);
+	afterAll(() => rmSync(proc, { recursive: true, force: true }));
+	const isAgent = (name: string) => name === 'claude';
+
+	it('finds the agent under a wrapper or a shell, nearest first', () => {
+		expect(agentBehind(11, isAgent, 3, proc)).toMatchObject({ pid: 12, name: 'claude' });
+		expect(agentBehind(10, isAgent, 3, proc)).toMatchObject({ pid: 12, name: 'claude' });
+		expect(agentBehind(20, isAgent, 3, proc)).toBeNull();
+		expect(agentBehind(10, isAgent, 1, proc)).toBeNull();
+	});
+
+	it("puts the agent in front, so kind and Claude's pid record follow it", () => {
+		const shell = claude({
+			status: null,
+			reported: false,
+			foreground: { pid: 10, name: 'bash', argv: ['/usr/bin/bash'], cwd: '/w' }
+		});
+		const behind = (pid: number, ok: (n: string) => boolean) => agentBehind(pid, ok, 3, proc);
+		const fg = agentInFront(shell, behind);
+		expect(fg).toMatchObject({ pid: 12, name: 'claude', cwd: '/w' });
+		expect(agentKind({ ...shell, foreground: fg })).toBe('claude');
+		// An agent already in front, or nothing behind a shell, is left as it is.
+		const direct = claude({ foreground: { pid: 12, name: 'claude', argv: ['claude'] } });
+		expect(agentInFront(direct, behind)).toBe(direct.foreground);
+		const bare = claude({ status: null, foreground: { pid: 20, name: 'bash', argv: ['bash'] } });
+		expect(agentInFront(bare, behind)).toBe(bare.foreground);
 	});
 });
 
