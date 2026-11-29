@@ -66,17 +66,17 @@ function openLinks(pid: number): string[] {
 }
 
 /** Direct children, from every thread's `children` list (Linux 3.5+). */
-function childPids(pid: number): number[] {
+function childPids(pid: number, proc = '/proc'): number[] {
 	const pids: number[] = [];
 	let threads: string[];
 	try {
-		threads = readdirSync(`/proc/${pid}/task`);
+		threads = readdirSync(`${proc}/${pid}/task`);
 	} catch {
 		return pids;
 	}
 	for (const tid of threads) {
 		try {
-			for (const word of readFileSync(`/proc/${pid}/task/${tid}/children`, 'utf8').split(/\s+/)) {
+			for (const word of readFileSync(`${proc}/${pid}/task/${tid}/children`, 'utf8').split(/\s+/)) {
 				const child = Number(word);
 				if (Number.isInteger(child) && child > 0) pids.push(child);
 			}
@@ -85,6 +85,44 @@ function childPids(pid: number): number[] {
 		}
 	}
 	return pids;
+}
+
+/**
+ * The agent behind a terminal's foreground program, when something else is in
+ * front: a wrapper script that launches the agent, or a shell that started
+ * the agent while still reading its startup files (no job control yet, so the
+ * agent shares the shell's process group and core reports the shell). Claude
+ * names its session record after its own pid, not the wrapper's. Looks a few
+ * levels down, nearest first; null when no agent runs there.
+ */
+export function agentBehind(
+	pid: number,
+	isAgent: (name: string) => boolean,
+	depth = 3,
+	proc = '/proc'
+): { pid: number; name: string; argv: string[] } | null {
+	let level = [pid];
+	for (let d = 0; d < depth && level.length; d++) {
+		const next: number[] = [];
+		for (const parent of level) {
+			for (const child of childPids(parent, proc)) {
+				const argv = readArgv(child, proc);
+				const name = (argv[0] ?? '').split('/').pop() ?? '';
+				if (isAgent(name)) return { pid: child, name, argv };
+				next.push(child);
+			}
+		}
+		level = next;
+	}
+	return null;
+}
+
+function readArgv(pid: number, proc: string): string[] {
+	try {
+		return readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+	} catch {
+		return [];
+	}
 }
 
 /** Harnesses whose session id is read from the files they hold open. */

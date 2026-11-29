@@ -2,7 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { HerdrClient, HerdrRequestError } from './client';
 import { CORE_GENERATION } from './compat';
 import { coreCall, corePaint, coreSubscribe, coreType } from './core-wire';
-import { isTranscript, pickPiSession, piSessionDir, sessionForProcess } from './core-session';
+import {
+	agentBehind,
+	isTranscript,
+	pickPiSession,
+	piSessionDir,
+	sessionForProcess
+} from './core-session';
 import { paintToScreen } from './paint';
 import type { HerdrEvent } from './protocol';
 
@@ -74,6 +80,22 @@ export function agentKind(t: CoreTerminal): string {
 	const exe = baseName(t.foreground?.name ?? '');
 	if (KINDS.has(exe)) return exe;
 	return t.reported && app ? app : '';
+}
+
+/**
+ * This host's terminal with the agent behind a wrapper or a shell put in
+ * front, so its kind, transcript and status all follow the agent itself
+ * (core-session.ts agentBehind). A foreground that is already an agent is
+ * left alone.
+ */
+export function agentInFront(
+	t: CoreTerminal,
+	behind: typeof agentBehind = agentBehind
+): CoreTerminal['foreground'] {
+	const fg = t.foreground;
+	if (!fg?.pid || programKind(fg.argv) || KINDS.has(baseName(fg.name ?? ''))) return fg;
+	const inner = behind(fg.pid, (name) => KINDS.has(baseName(name)));
+	return inner ? { ...fg, pid: inner.pid, name: inner.name, argv: inner.argv } : fg;
 }
 
 /**
@@ -355,6 +377,7 @@ export class CoreClient extends HerdrClient {
 				parent: t.parent && own(t.parent) ? bare(t.parent) : null
 			}));
 		if (this.prefix) await this.lookUpRemoteSessions(terminals);
+		else for (const t of terminals) t.foreground = agentInFront(t);
 		return { terminals, spaces, placed: placements(spaces) };
 	}
 
