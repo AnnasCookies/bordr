@@ -183,9 +183,11 @@ export function viaLoginShell(argv: string[], shell: string): string[] {
 	const name = baseName(shell);
 	if (!shell.startsWith('/') || !argv.length) return argv;
 	if (name === 'fish') return [shell, '-l', '-i', '-c', 'exec $argv', ...argv];
-	// `$0` is the agent's name, so `$@` is exactly argv.
+	// `$0` is the agent's name, so `$@` is exactly argv. No `exec`: a shell
+	// function of that name (its own temp folder, environment or memory)
+	// runs, as when the agent is typed at a prompt.
 	if (/^(bash|zsh|sh|dash|ksh|mksh)$/.test(name))
-		return [shell, '-l', '-i', '-c', 'exec "$@"', argv[0], ...argv];
+		return [shell, '-l', '-i', '-c', '"$@"', argv[0], ...argv];
 	return argv;
 }
 
@@ -364,10 +366,15 @@ export class CoreClient extends HerdrClient {
 
 	/** This machine's own id (no `<machine>/` prefix) for the space on `cwd`, else a fresh one. */
 	private async spaceFor(cwd: string): Promise<string> {
-		const spaces = await this.view().then((v) => v.spaces, () => [] as Space[]);
+		const spaces = await this.view().then(
+			(v) => v.spaces,
+			() => [] as Space[]
+		);
 		const mine = (s: Space) =>
 			this.prefix
-				? s.machine === this.machine || !!s.id?.startsWith(this.prefix) || (!s.machine && !s.id?.includes('/'))
+				? s.machine === this.machine ||
+					!!s.id?.startsWith(this.prefix) ||
+					(!s.machine && !s.id?.includes('/'))
 				: !s.machine && !s.id?.includes('/');
 		const id = spaces.find((s) => s.id && s.folder === cwd && mine(s))?.id;
 		return id ? id.slice(id.lastIndexOf('/') + 1) : `sp${randomBytes(16).toString('hex')}`;
