@@ -22,6 +22,7 @@
 		| 'download'
 		| 'share'
 		| 'eye'
+		| 'lock'
 		| 'stop';
 </script>
 
@@ -81,6 +82,9 @@
 		<path d="M12 5v14M5 12h14" />
 	{:else if name === 'bell'}
 		<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4" />
+	{:else if name === 'lock'}
+		<rect x="5" y="11" width="14" height="10" rx="2" />
+		<path d="M8 11V8a4 4 0 0 1 8 0v3" />
 	{:else if name === 'keyboard'}
 		<rect x="3" y="6" width="18" height="12" rx="2" />
 		<path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />

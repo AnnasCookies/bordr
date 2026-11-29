@@ -71,6 +71,19 @@
 	} = $props();
 
 	let text = $state('');
+	/** The pane is asking for a password (server's read of its terminal). */
+	let secret = $state(false);
+	/** The lock button: mask by hand when detection misses a prompt. */
+	let locked = $state(false);
+	/**
+	 * A password field makes the phone keyboard stop suggesting and learning.
+	 * Its text lives here, never in `draft`, which is saved to the device.
+	 */
+	const masked = $derived(secret || locked);
+	let hidden = $state('');
+	$effect(() => {
+		if (!masked) hidden = '';
+	});
 
 	/** The pane the screen on show belongs to. */
 	let shownFor = '';
@@ -84,13 +97,18 @@
 		if (id !== shownFor) {
 			shownFor = id;
 			text = '';
+			secret = false;
+			locked = false;
 		}
 		try {
 			const res = await fetch(
-				`/api/agents/${encodeURIComponent(id)}/read?lines=${lines}&ansi=1&source=recent`
+				`/api/agents/${encodeURIComponent(id)}/read?lines=${lines}&ansi=1&source=recent&secret=1`
 			);
 			if (!res.ok) return;
-			const next = (await res.json()).text ?? '';
+			const body = await res.json();
+			if (id !== shownFor) return;
+			secret = body.secret === true;
+			const next = body.text ?? '';
 			// Only when it CHANGED. Reassigning the same screen every second
 			// rebuilt the whole block of markup for nothing, and that rebuild is
 			// what the flicker was — an idle pane was being repainted once a
@@ -168,11 +186,19 @@
 		};
 	});
 
-	const unsent = new SvelteSet<{ paneId: string; scope: string; epoch: number; text: string }>();
+	const unsent = new SvelteSet<{
+		paneId: string;
+		scope: string;
+		epoch: number;
+		text: string;
+		secret: boolean;
+	}>();
 	function recover(paneId: string, epoch: number) {
 		const items = [...unsent].filter((item) => item.paneId === paneId && item.epoch === epoch);
 		for (const item of items) unsent.delete(item);
+		// A password that failed to send is dropped, not put back into the saved draft.
 		const text = items
+			.filter((item) => !item.secret)
 			.map((item) => item.text)
 			.filter(Boolean)
 			.join('\n');
@@ -186,11 +212,15 @@
 		const epoch = generation;
 		const originDialog = dialog;
 		const submitAnswer = onsubmit;
-		const chunk = flush ? draft : '';
+		const secretChunk = masked;
+		const chunk = flush ? (secretChunk ? hidden : draft) : '';
 		if (answer && !chunk.trim()) return;
-		const item = { paneId: origin, scope: originScope, epoch, text: chunk };
+		const item = { paneId: origin, scope: originScope, epoch, text: chunk, secret: secretChunk };
 		unsent.add(item);
-		if (flush) draft = '';
+		if (flush) {
+			if (secretChunk) hidden = '';
+			else draft = '';
+		}
 		const valid = () =>
 			generation === epoch && paneId === origin && scope === originScope && dialog === originDialog;
 		queue = queue.then(async () => {
@@ -251,7 +281,7 @@
 		}
 		// With an empty box there is nothing here to erase, so the backspace is
 		// meant for whatever the pane already has on its line.
-		if (event.key === 'Backspace' && !draft) {
+		if (event.key === 'Backspace' && !(masked ? hidden : draft)) {
 			event.preventDefault();
 			dispatch(['backspace']);
 			return;
@@ -350,7 +380,8 @@
 		<span class="shrink-0 font-mono text-[13px] text-working" aria-hidden="true">{mark}</span>
 		<input
 			bind:this={input}
-			bind:value={draft}
+			bind:value={() => (masked ? hidden : draft), (v) => (masked ? (hidden = v) : (draft = v))}
+			type={masked ? 'password' : 'text'}
 			oncompositionstart={() => (composing = true)}
 			oncompositionend={() => (composing = false)}
 			onkeydown={onKeydown}
@@ -359,13 +390,31 @@
 			style="font-size: {mono + 1}px"
 			placeholder={failed
 				? 'could not reach the pane — press enter to retry'
-				: 'type — it goes into the pane'}
-			aria-label="Send to this pane"
+				: masked
+					? 'password — hidden, not saved'
+					: 'type — it goes into the pane'}
+			aria-label={masked ? 'Password for this pane' : 'Send to this pane'}
 			autocomplete="off"
 			autocapitalize="off"
 			autocorrect="off"
 			spellcheck="false"
 		/>
+		<button
+			class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border {masked
+				? 'border-working text-working'
+				: 'border-hairline text-muted'}"
+			title={secret
+				? 'Asking for a password: input is hidden and not saved'
+				: locked
+					? 'Input hidden: tap to show it again'
+					: 'Hide input, for a password'}
+			aria-label={secret ? 'Password prompt: input hidden' : 'Hide input'}
+			aria-pressed={masked}
+			onclick={() => {
+				locked = !locked;
+				input?.focus();
+			}}><Icon name="lock" size={14} /></button
+		>
 		{#each [{ k: 'esc', l: 'esc' }, { k: 'tab', l: 'tab' }, { k: 'shift+tab', l: '⇧⇥' }] as key (key.k)}
 			<button
 				class="shrink-0 rounded-md border border-hairline px-1.5 py-0.5 font-mono text-[11px] text-muted"
