@@ -716,18 +716,29 @@ describe('CoreClient over a socket', () => {
 		expect(await client.startAgent('codex', '/home/u/repo', [], '')).toBe('t9');
 		expect(await client.startAgent('codex', '/home/u/repo', ['--no-daemon'], '')).toBe('t9');
 		await client.startAgent('claude', '/home/u/repo', [], '');
-		expect(calls.map((c) => c.params.argv)).toEqual([
+		expect(calls.filter((c) => c.method === 'terminal.run').map((c) => c.params.argv)).toEqual([
 			['codex', '--no-daemon'],
 			['codex', '--no-daemon'],
 			['claude']
 		]);
 	});
 
+	it('labels a started agent with a space, so herdr-app shows it', async () => {
+		const client = new CoreClient(path);
+		calls.length = 0;
+		await client.startAgent('claude', '/home/u/repo', [], '');
+		await client.startAgent('claude', '/home/u/elsewhere', [], '');
+		const [open, fresh] = calls.filter((c) => c.method === 'terminal.run');
+		// The space already on that folder, else a new id Herdr makes a space for.
+		expect(open.params.labels).toEqual({ 'herdr.seen': '0', 'herdr.space': 'sp1' });
+		expect((fresh.params.labels as Record<string, string>)['herdr.space']).toMatch(/^sp[0-9a-f]{32}$/);
+	});
+
 	it("starts an agent through the user's login shell, as a TUI pane would", async () => {
 		const client = new CoreClient(path);
 		calls.length = 0;
 		await client.startAgent('omp', '/home/u/repo', ['--cwd', '/home/u/repo'], '/usr/bin/fish');
-		expect(calls[0].params.argv).toEqual([
+		expect(calls.find((c) => c.method === 'terminal.run')?.params.argv).toEqual([
 			'/usr/bin/fish',
 			'-l',
 			'-i',
