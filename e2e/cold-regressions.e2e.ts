@@ -64,7 +64,7 @@ async function fixture(
 		conditionalDetails: false,
 		detail304s: 0,
 		readStatus: 200,
-		/** What the terminal read says about a password prompt. */
+		/** Whether the pane asks for a password, in both the terminal read and the detail. */
 		readSecret: false,
 		reads: [] as Array<{ paneId: string; seq: number; scope: string }>,
 		operations: [] as string[],
@@ -286,6 +286,7 @@ async function fixture(
 					activity: null,
 					menu: null,
 					suggestion: '',
+					secret: state.readSecret,
 					picker: state.picker
 						? {
 								question: state.question,
@@ -1108,6 +1109,43 @@ test('terminal lock button hides the input by hand', async ({ page }) => {
 	await expect(secret).toHaveValue('');
 	await page.getByRole('button', { name: 'Hide input' }).click();
 	await expect(input).toHaveValue('kept draft');
+});
+
+test('composer password prompt types the secret as keys and never saves or echoes it', async ({
+	page
+}) => {
+	const state = await fixture(page);
+	state.picker = false;
+	state.readSecret = true;
+	await openPane(page);
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await secret.fill('hunter2');
+	await page.waitForTimeout(700); // past the draft store's save delay
+	expect(await page.evaluate(() => localStorage.getItem('bordr-draft:a') ?? '')).not.toContain(
+		'hunter2'
+	);
+	await secret.press('Enter');
+	await expect.poll(() => state.typeCalls.map((c) => c.text)).toContain('hunter2');
+	await expect.poll(() => state.keys).toContainEqual(['enter']);
+	expect(state.promptCalls).toEqual([]);
+	await expect(secret).toHaveValue('');
+	await expect(page.getByText('hunter2')).toHaveCount(0);
+});
+
+test('composer hide-input control masks it by hand and gives the draft back', async ({ page }) => {
+	const state = await fixture(page);
+	state.picker = false;
+	await openPane(page);
+	const box = page.getByRole('textbox', { name: 'Message' });
+	await box.fill('kept draft');
+	await page.getByRole('button', { name: 'Manual controls' }).click();
+	await page.getByRole('button', { name: 'hide input' }).click();
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await expect(secret).toHaveValue('');
+	await page.getByRole('button', { name: 'Show input' }).click();
+	await expect(box).toHaveValue('kept draft');
 });
 
 test('terminal failed flush restores the original draft and never sends its key', async ({

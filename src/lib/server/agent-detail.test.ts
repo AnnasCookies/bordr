@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('#lib/server/herdr/index.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/herdr/index.js')>()),
 	rawAgent: async () => fixture.raw,
+	paneAsksSecret: async () => false,
 	rawPane: async () => fixture.raw,
 	rawAgents: async () => [fixture.raw],
 	readVisible: async () => fixture.visible,
