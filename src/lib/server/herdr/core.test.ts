@@ -176,6 +176,25 @@ describe('viaLoginShell', () => {
 		});
 	}
 
+	const bash =
+		process.platform === 'win32'
+			? ''
+			: spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
+	it.skipIf(!bash)('runs a shell function named after the agent, as a typed command would', () => {
+		const profile = mkdtempSync(join(tmpdir(), 'bordr-shell-fn-'));
+		try {
+			writeFileSync(join(profile, '.bash_profile'), 'agentx() { printf "fn<%s>" "$@"; }\n');
+			const [file, ...args] = viaLoginShell(['agentx', 'two words'], bash);
+			const run = spawnSync(file, args, {
+				encoding: 'utf8',
+				env: { PATH: process.env.PATH, HOME: profile, TERM: 'dumb' }
+			});
+			expect(run.stdout).toBe('fn<two words>');
+		} finally {
+			rmSync(profile, { recursive: true, force: true });
+		}
+	});
+
 	it('runs the agent directly with no shell or one it cannot pass argv through', () => {
 		expect(viaLoginShell(['claude'], '')).toEqual(['claude']);
 		expect(viaLoginShell(['claude'], '/usr/bin/nu')).toEqual(['claude']);
@@ -731,7 +750,9 @@ describe('CoreClient over a socket', () => {
 		const [open, fresh] = calls.filter((c) => c.method === 'terminal.run');
 		// The space already on that folder, else a new id Herdr makes a space for.
 		expect(open.params.labels).toEqual({ 'herdr.seen': '0', 'herdr.space': 'sp1' });
-		expect((fresh.params.labels as Record<string, string>)['herdr.space']).toMatch(/^sp[0-9a-f]{32}$/);
+		expect((fresh.params.labels as Record<string, string>)['herdr.space']).toMatch(
+			/^sp[0-9a-f]{32}$/
+		);
 	});
 
 	it("starts an agent through the user's login shell, as a TUI pane would", async () => {
