@@ -1133,19 +1133,21 @@ test('composer password prompt types the secret as keys and never saves or echoe
 	await expect(page.getByText('hunter2')).toHaveCount(0);
 });
 
-test('composer hide-input control masks it by hand and gives the draft back', async ({ page }) => {
+test('composer lock button masks it by hand and gives the draft back', async ({ page }) => {
 	const state = await fixture(page);
 	state.picker = false;
 	await openPane(page);
 	const box = page.getByRole('textbox', { name: 'Message' });
 	await box.fill('kept draft');
-	await page.getByRole('button', { name: 'Manual controls' }).click();
-	await page.getByRole('button', { name: 'hide input' }).click();
+	await page.getByRole('button', { name: 'Hide input' }).click();
 	const secret = page.getByLabel('Password for this pane');
 	await expect(secret).toHaveAttribute('type', 'password');
 	await expect(secret).toHaveValue('');
 	await page.getByRole('button', { name: 'Show input' }).click();
 	await expect(box).toHaveValue('kept draft');
+	// Five buttons in the row still leave room to type on the narrowest phone.
+	await page.setViewportSize({ width: 320, height: 640 });
+	expect((await box.boundingBox())!.width).toBeGreaterThanOrEqual(80);
 });
 
 test('terminal failed flush restores the original draft and never sends its key', async ({

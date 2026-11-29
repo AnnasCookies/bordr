@@ -4272,20 +4272,27 @@
 							>
 								<Icon name="keyboard" size={19} />
 							</button>
-							{#if composerMasked}
-								<!-- No files or dictation for a password; this slot unlocks instead. -->
-								<button
-									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg bg-blocked-bg text-blocked-ink"
-									aria-label={composerLocked ? 'Show input' : 'Password prompt: input hidden'}
-									title={composerLocked
+							<button
+								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {composerMasked
+									? 'bg-blocked-bg text-blocked-ink'
+									: 'text-muted'}"
+								aria-label={!composerMasked
+									? 'Hide input'
+									: composerLocked
+										? 'Show input'
+										: 'Password prompt: input hidden'}
+								title={!composerMasked
+									? 'Hide what you type, for a password'
+									: composerLocked
 										? 'Input hidden: tap to show it again'
 										: 'Asking for a password: input is hidden and not saved'}
-									aria-pressed="true"
-									onclick={() => (composerLocked = false)}
-								>
-									<Icon name="lock" size={19} />
-								</button>
-							{:else}
+								aria-pressed={composerMasked}
+								onclick={() => (composerLocked = !composerLocked)}
+							>
+								<Icon name="lock" size={19} />
+							</button>
+							<!-- No files or dictation for a password. -->
+							{#if !composerMasked}
 								<button
 									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
 									aria-label="Attach files"
@@ -4339,7 +4346,7 @@
 									}}
 									autocomplete="off"
 									aria-label="Password for this pane"
-									placeholder="password — hidden, not saved"
+									placeholder="password, not saved"
 									class="min-w-0 flex-1 bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
 								/>
 							{:else}
@@ -4442,15 +4449,6 @@
 								</button>
 							{/each}
 						</div>
-						{#if !composerMasked}
-							<button
-								class="mt-[5px] flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md bg-key py-2 font-mono text-[12px] text-key-ink"
-								onclick={() => (composerLocked = true)}
-							>
-								<Icon name="lock" size={14} />
-								hide input
-							</button>
-						{/if}
 					{/if}
 				</div>
 				<!--
