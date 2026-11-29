@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { HerdrClient, HerdrRequestError } from './client';
 import { CORE_GENERATION } from './compat';
 import { coreCall, corePaint, coreSubscribe, coreType } from './core-wire';
@@ -48,6 +49,8 @@ interface Space {
 	id?: string;
 	name?: string;
 	folder?: string;
+	/** Set (and the id prefixed `<machine>/`) on another machine's space. */
+	machine?: string | null;
 	tabs?: Array<{ id?: string; name?: string; root?: unknown }>;
 }
 
@@ -326,10 +329,12 @@ export class CoreClient extends HerdrClient {
 	}
 
 	/**
-	 * Start a harness in a terminal of its own and return its address. Core
-	 * has no workspace to create; herdr-app files it where it likes, and
-	 * bordr lists it under "Other" until then. `herdr.seen=0` is what
-	 * herdr-app's docs/labels.md asks of a client that starts a terminal.
+	 * Start a harness in a terminal of its own and return its address.
+	 * herdr-app shows only terminals labelled `herdr.space=<id>`: the space
+	 * already open on this folder, else a new id, which Herdr turns into a
+	 * space named after the folder. Without it the terminal stays hidden and
+	 * bordr lists it under "Other". `herdr.seen=0` is what herdr-app's
+	 * docs/labels.md asks of a client that starts a terminal.
 	 */
 	async startAgent(
 		kind: string,
@@ -344,12 +349,28 @@ export class CoreClient extends HerdrClient {
 		const argv = viaLoginShell([kind, ...flags, ...args], shell);
 		const result = await this.call<{ address?: string; terminal?: { address?: string } }>(
 			'terminal.run',
-			{ argv, cwd, no_parent: true, labels: { 'herdr.seen': '0' } },
+			{
+				argv,
+				cwd,
+				no_parent: true,
+				labels: { 'herdr.seen': '0', 'herdr.space': await this.spaceFor(cwd) }
+			},
 			60_000
 		);
 		const address = result.address ?? result.terminal?.address;
 		if (!address) throw new HerdrRequestError('protocol_error', 'terminal.run returned no address');
 		return address;
+	}
+
+	/** This machine's own id (no `<machine>/` prefix) for the space on `cwd`, else a fresh one. */
+	private async spaceFor(cwd: string): Promise<string> {
+		const spaces = await this.view().then((v) => v.spaces, () => [] as Space[]);
+		const mine = (s: Space) =>
+			this.prefix
+				? s.machine === this.machine || !!s.id?.startsWith(this.prefix) || (!s.machine && !s.id?.includes('/'))
+				: !s.machine && !s.id?.includes('/');
+		const id = spaces.find((s) => s.id && s.folder === cwd && mine(s))?.id;
+		return id ? id.slice(id.lastIndexOf('/') + 1) : `sp${randomBytes(16).toString('hex')}`;
 	}
 
 	private call<T>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
