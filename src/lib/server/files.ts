@@ -259,6 +259,9 @@ export function servableUrl(absolute: string): string | null {
 		}
 		if (real === realRoot || real.startsWith(realRoot + sep)) {
 			const rest = relative(realRoot, real);
+			// /raw refuses dot-folders (`.claude/worktrees/…/.shots`), so a link
+			// there would 404; null lets the caller inline the picture instead.
+			if (hidden(rest.split(sep))) return null;
 			const encoded = rest.split(sep).map(encodeURIComponent).join('/');
 			return encoded ? `/raw/${encodeURIComponent(name)}/${encoded}` : null;
 		}
