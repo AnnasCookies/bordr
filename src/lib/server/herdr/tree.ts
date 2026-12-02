@@ -1,4 +1,5 @@
 import { getClient } from './index';
+import { isDefaultSpaceName, tabName } from '#lib/tab-label.js';
 import type { HerdrClient } from './client';
 import { activeConnections, connectionKey } from './connections';
 import { branchesFor } from './branches';
@@ -71,6 +72,16 @@ function enabledKeys(): Set<string> {
 			.filter((m) => m.enabled)
 			.map(connectionKey)
 	);
+}
+
+/**
+ * A space named `~` or `D:` (herdr names it after its folder) takes its first
+ * named tab's name instead, which is what the work was called. A space with
+ * no named tab keeps herdr's name: `D:` still beats a raw id.
+ */
+function spaceLabel(label: string, tabs: TabNode[]): string {
+	if (!isDefaultSpaceName(label) || /^\d+$/.test(label)) return label;
+	return tabs.map((t) => tabName(t.label)).find((name) => name && !/^\d+$/.test(name)) ?? label;
 }
 
 export async function paneTree(): Promise<WorkspaceNode[]> {
@@ -164,7 +175,7 @@ async function treeFor(
 		return {
 			workspaceId,
 			machine: machineLabel,
-			label: String(raw.label ?? ''),
+			label: spaceLabel(String(raw.label ?? ''), byWorkspace.get(workspaceId) ?? []),
 			number: Number(raw.number ?? 0),
 			focused: raw.focused === true,
 			branch: '',

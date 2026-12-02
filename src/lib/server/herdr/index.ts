@@ -2,7 +2,7 @@ import { env } from '#lib/server/env.js';
 import { error } from '@sveltejs/kit';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { tabName } from '#lib/tab-label.js';
+import { isDefaultSpaceName, tabName } from '#lib/tab-label.js';
 import type { AgentStatus, AgentSummary } from '#lib/types.js';
 import { existsSync } from 'node:fs';
 import { HerdrClient, HerdrRequestError } from './client';
@@ -247,7 +247,7 @@ export function toSummary(
 	// a drive root is called `~`, `D:` or `/`. Like a default number, that
 	// says nothing, and it outranked the tab name the work was given.
 	const herdrLabel = workspaceLabels.get(bareWorkspace) ?? '';
-	const workspaceLabel = /^(\d+|~|\/|[A-Za-z]:\\?)$/.test(herdrLabel) ? '' : herdrLabel;
+	const workspaceLabel = isDefaultSpaceName(herdrLabel) ? '' : herdrLabel;
 	// bordr has to name an agent to start it, and with nothing typed that name
 	// is the harness (`claude`, or `claude-w38-p1` when taken). That says
 	// nothing, and ranking it first hid the workspace's real name.
