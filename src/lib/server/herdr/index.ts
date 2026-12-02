@@ -243,7 +243,11 @@ export function toSummary(
 	const { machineId } = parsePane(paneId);
 	const readdress = (bare: string) => (bare ? formatPane(machineId, bare) : '');
 	// Label maps come from the pane's own Herdr instance, keyed by its bare ids.
-	const workspaceLabel = workspaceLabels.get(bareWorkspace);
+	// herdr names a space after its folder, so one started in a home folder or
+	// a drive root is called `~`, `D:` or `/`. Like a default number, that
+	// says nothing, and it outranked the tab name the work was given.
+	const herdrLabel = workspaceLabels.get(bareWorkspace) ?? '';
+	const workspaceLabel = /^(\d+|~|\/|[A-Za-z]:\\?)$/.test(herdrLabel) ? '' : herdrLabel;
 	// bordr has to name an agent to start it, and with nothing typed that name
 	// is the harness (`claude`, or `claude-w38-p1` when taken). That says
 	// nothing, and ranking it first hid the workspace's real name.
@@ -258,7 +262,7 @@ export function toSummary(
 		)
 			? raw.name
 			: '';
-	const named = given || (workspaceLabel && !/^\d+$/.test(workspaceLabel) ? workspaceLabel : '');
+	const named = given || workspaceLabel;
 	// A default tab is labelled with its own number, which says nothing the
 	// pane address does not already say.
 	const tabLabel = tabName(tabLabels.get(bareTab) ?? '');
@@ -286,7 +290,7 @@ export function toSummary(
 			: {}),
 		...(machineId && scope ? { readScope: scope } : {}),
 		workspaceId: readdress(bareWorkspace),
-		workspaceLabel: workspaceLabel && !/^\d+$/.test(workspaceLabel) ? workspaceLabel : '',
+		workspaceLabel,
 		tabId: readdress(bareTab),
 		tabLabel: /^\d+$/.test(tabLabel) ? '' : tabLabel
 	};

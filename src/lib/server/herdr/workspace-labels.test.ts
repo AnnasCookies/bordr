@@ -54,3 +54,22 @@ it('treats a harness name as literal text rather than a regular expression', () 
 		).title
 	).toBe('workspace');
 });
+
+it('skips a space named after a home folder or drive, which herdr gives by default', () => {
+	for (const label of ['~', 'D:', 'C:\\', '/', '3']) {
+		const summary = toSummary(
+			{
+				pane_id: 'pc~w8:p1',
+				workspace_id: 'w8',
+				agent: 'claude',
+				terminal_title_stripped: 'Repo pull'
+			},
+			new Map([['w8', label]])
+		);
+		expect(summary.title).toBe('Repo pull');
+		expect(summary.workspaceLabel).toBe('');
+	}
+	expect(
+		toSummary({ pane_id: 'w8:p1', workspace_id: 'w8' }, new Map([['w8', 'bordr']])).title
+	).toBe('bordr');
+});
