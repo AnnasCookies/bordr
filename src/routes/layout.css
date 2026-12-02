@@ -83,12 +83,11 @@
 	--key-ink: #374151;
 	--ring: rgba(0, 0, 0, 0.1);
 
-	/* Status colours are Herdr's, read from its paper theme (theme().working etc.). */
-	--blocked: #c93c2c;
-	--blocked-ink: #c93c2c;
-	--blocked-bg: #fbece9; /* derived */
-	--blocked-surface: #fdf3f1; /* derived */
-	--blocked-edge: #ecbbb5; /* derived */
+	--blocked: #d97706;
+	--blocked-ink: #b45309;
+	--blocked-bg: #fff7e6;
+	--blocked-surface: #fffaf0;
+	--blocked-edge: #f1d59b;
 
 	/*
 	 * --working is bordr's accent (links, tabs, focus, selection), as it always
@@ -98,11 +97,11 @@
 	--working: #3558e6;
 	--working-bg: #e5ebff;
 	--working-halo: #dfe6ff;
-	--status-working: #9a6700;
-	--status-working-bg: #f3ede0; /* derived */
-	--status-working-halo: #ede4d1; /* derived */
+	--status-working: var(--working);
+	--status-working-bg: var(--working-bg);
+	--status-working-halo: var(--working-halo);
 
-	--done: #2f6fe4;
+	--done: #16a34a;
 	/*
 	 * The connection's own colours, deliberately NOT the agent statuses.
 	 * Both sit in the same bar: a green dot meaning "the stream is fine" next
@@ -113,7 +112,7 @@
 	 */
 	--net-live: #0d9488;
 	--net-stale: #7c3aed;
-	--done-bg: #e6eefc; /* derived */
+	--done-bg: #dcfce7; /* derived */
 
 	--idle-rail: #d9dde3;
 	--idle-ink: #9ca3af;
@@ -169,24 +168,23 @@
 	--key-ink: #d4d4d4; /* derived */
 	--ring: rgba(255, 255, 255, 0.15);
 
-	/* Herdr's graphite theme: theme().working, .blocked and .done. */
-	--blocked: #f0705f;
-	--blocked-ink: #f0705f;
-	--blocked-bg: #2d201e; /* derived */
-	--blocked-surface: #2d201e; /* derived */
-	--blocked-edge: #583230; /* derived */
+	--blocked: #f59e0b;
+	--blocked-ink: #f59e0b;
+	--blocked-bg: #1c1710;
+	--blocked-surface: #1c1710;
+	--blocked-edge: #4a3a18; /* derived */
 
 	--working: #60a5fa;
 	--working-bg: #1a2340; /* derived */
 	--working-halo: #1e2e52; /* derived */
-	--status-working: #e5c07b;
-	--status-working-bg: #342f25; /* derived */
-	--status-working-halo: #3c3529; /* derived */
+	--status-working: var(--working);
+	--status-working-bg: var(--working-bg);
+	--status-working-halo: var(--working-halo);
 
-	--done: #76a8ff;
+	--done: #22c55e;
 	--net-live: #2dd4bf;
 	--net-stale: #a78bfa;
-	--done-bg: #242b38; /* derived */
+	--done-bg: #10231a; /* derived */
 
 	--idle-rail: #404040;
 	--idle-ink: #737373;
@@ -265,6 +263,36 @@
 	--color-html-chip: var(--html-chip);
 	--color-html-chip-ink: var(--html-chip-ink);
 	--color-mark: var(--mark);
+}
+
+/*
+ * The Herdr look (Settings): its status colours, read from its paper and
+ * graphite themes (theme().working, .blocked and .done). Scoped to the
+ * attribute the layout stamps, so bordr's own palette above is the default.
+ */
+html[data-look='herdr']:not(.dark) {
+	--blocked: #c93c2c;
+	--blocked-ink: #c93c2c;
+	--blocked-bg: #fbece9; /* derived */
+	--blocked-surface: #fdf3f1; /* derived */
+	--blocked-edge: #ecbbb5; /* derived */
+	--status-working: #9a6700;
+	--status-working-bg: #f3ede0; /* derived */
+	--status-working-halo: #ede4d1; /* derived */
+	--done: #2f6fe4;
+	--done-bg: #e6eefc; /* derived */
+}
+html.dark[data-look='herdr'] {
+	--blocked: #f0705f;
+	--blocked-ink: #f0705f;
+	--blocked-bg: #2d201e; /* derived */
+	--blocked-surface: #2d201e; /* derived */
+	--blocked-edge: #583230; /* derived */
+	--status-working: #e5c07b;
+	--status-working-bg: #342f25; /* derived */
+	--status-working-halo: #3c3529; /* derived */
+	--done: #76a8ff;
+	--done-bg: #242b38; /* derived */
 }
 
 html {

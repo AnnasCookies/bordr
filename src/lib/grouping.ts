@@ -2,17 +2,35 @@ import { pickerIdentity } from './picker-shortcut';
 import type { AgentStatus, AgentSummary, WorkspaceNode } from '#lib/types.js';
 import type { GroupBy, SortBy } from '#lib/prefs.svelte.js';
 
-/** Order statuses appear in status grouping: Herdr's, finished work before running work. */
-export const STATUS_ORDER: AgentStatus[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
+/**
+ * bordr's own look, or Herdr's: its section names and order, status colours and
+ * marks. Only the look changes; nesting and sorting are the same either way.
+ */
+export type Look = 'bordr' | 'herdr';
+
+/** Order statuses appear in the rollup and in status grouping. */
+export const STATUS_ORDER: AgentStatus[] = ['blocked', 'working', 'done', 'idle', 'unknown'];
+/** Herdr's order: finished work before running work. */
+const HERDR_STATUS_ORDER: AgentStatus[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
+
+export function statusOrder(look: Look = 'bordr'): AgentStatus[] {
+	return look === 'herdr' ? HERDR_STATUS_ORDER : STATUS_ORDER;
+}
 
 /** What Herdr calls each status as a section heading. */
-export const SECTION_LABEL: Record<string, string> = {
+const HERDR_SECTION: Record<string, string> = {
 	blocked: 'Needs you',
 	done: 'Done',
 	working: 'Working',
 	idle: 'Idle',
 	unknown: 'Other'
 };
+
+/** A status as a section heading: Herdr's name, or bordr's plain status word. */
+export function sectionLabel(status: string, look: Look = 'bordr'): string {
+	if (look === 'herdr') return HERDR_SECTION[status] ?? 'Other';
+	return status === 'blocked' ? 'needs you' : status;
+}
 
 /** Herdr's priority-mode attention queue, highest first. */
 const ATTENTION_PRIORITY: Record<string, number> = {
@@ -46,9 +64,6 @@ export function compareAgentPriority(
 export function familyStatus(agent: { status: string; parentPaneId?: string }): string {
 	return agent.parentPaneId && agent.status === 'done' ? 'idle' : agent.status;
 }
-
-/** Grouping order excludes blocked — those are pinned above every group. */
-const GROUPED_STATUSES = STATUS_ORDER.filter((s) => s !== 'blocked');
 
 export interface AgentGroup {
 	key: string;
@@ -111,15 +126,18 @@ export function agentTitle(
 const byTitle = (a: AgentSummary, b: AgentSummary) =>
 	(a.title || a.paneId).localeCompare(b.title || b.paneId, 'en');
 
-export function sortAgents(agents: AgentSummary[], sort: SortBy): AgentSummary[] {
+export function sortAgents(
+	agents: AgentSummary[],
+	sort: SortBy,
+	look: Look = 'bordr'
+): AgentSummary[] {
 	const list = [...agents];
 	if (sort === 'title') return list.sort(byTitle);
 	// Highest seq first: the pane that changed most recently is the one you
 	// are most likely to want.
 	if (sort === 'recent') return list.sort((a, b) => b.seq - a.seq || byTitle(a, b));
-	return list.sort(
-		(a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byTitle(a, b)
-	);
+	const order = statusOrder(look);
+	return list.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || byTitle(a, b));
 }
 
 /**
@@ -138,11 +156,13 @@ export function partitionAgents(
 	agents: AgentSummary[],
 	groupBy: GroupBy,
 	sort: SortBy,
-	filter: ListFilter | null = null
+	filter: ListFilter | null = null,
+	look: Look = 'bordr'
 ): { blocked: AgentSummary[]; groups: AgentGroup[] } {
 	const blocked = sortAgents(
 		agents.filter((a) => a.status === 'blocked'),
-		sort
+		sort,
+		look
 	);
 	// Narrowed here rather than at the caller, so every reader of the list —
 	// the page, and the conversation's swipe order — sees the same rows.
@@ -179,7 +199,7 @@ export function partitionAgents(
 	};
 
 	if (groupBy === 'none') {
-		const list = sortAgents(roots, sort);
+		const list = sortAgents(roots, sort, look);
 		return {
 			blocked,
 			groups: roots.length
@@ -189,20 +209,25 @@ export function partitionAgents(
 	}
 
 	if (groupBy === 'status') {
-		const groups = GROUPED_STATUSES.map((status) => {
-			const list = sortAgents(
-				roots.filter((a) => familyStatus(familyOf.get(a.paneId)!.urgent) === status),
-				sort
-			);
-			return {
-				key: status,
-				left: `${SECTION_LABEL[status]} · ${list.length}`,
-				right: '',
-				status,
-				agents: list,
-				kids: kidsOf(list)
-			};
-		}).filter((g) => g.agents.length > 0);
+		// Blocked is left out: those are pinned above every group.
+		const grouped = statusOrder(look).filter((s) => s !== 'blocked');
+		const groups = grouped
+			.map((status) => {
+				const list = sortAgents(
+					roots.filter((a) => familyStatus(familyOf.get(a.paneId)!.urgent) === status),
+					sort,
+					look
+				);
+				return {
+					key: status,
+					left: `${sectionLabel(status, look)} · ${list.length}`,
+					right: '',
+					status,
+					agents: list,
+					kids: kidsOf(list)
+				};
+			})
+			.filter((g) => g.agents.length > 0);
 		return { blocked, groups };
 	}
 
@@ -211,7 +236,8 @@ export function partitionAgents(
 		const groups = names.map((agent) => {
 			const list = sortAgents(
 				roots.filter((a) => a.agent === agent),
-				sort
+				sort,
+				look
 			);
 			return {
 				key: agent,
@@ -244,7 +270,7 @@ export function partitionAgents(
 			key,
 			left: labels[key].workspaceLabel || labels[key].title || key,
 			right: collapseHome(labels[key].cwd),
-			agents: sortAgents(byWorkspace[key], sort),
+			agents: sortAgents(byWorkspace[key], sort, look),
 			kids: kidsOf(byWorkspace[key])
 		}))
 	};
@@ -343,9 +369,10 @@ export function flatOrder(
 	agents: AgentSummary[],
 	groupBy: GroupBy,
 	sort: SortBy,
-	filter: ListFilter | null = null
+	filter: ListFilter | null = null,
+	look: Look = 'bordr'
 ): string[] {
-	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter);
+	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter, look);
 	const below = (g: (typeof groups)[number], a: AgentSummary) =>
 		g.kids?.[a.paneId]?.map((k) => k.agent) ?? [];
 	return [...blocked, ...groups.flatMap((g) => g.agents.flatMap((a) => [a, ...below(g, a)]))].map(

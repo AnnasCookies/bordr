@@ -1333,7 +1333,13 @@
 	 * rather than by dropping the filter behind your back.
 	 */
 	const order = $derived(
-		flatOrder(store.agents, prefs.value.groupBy, prefs.value.sort, prefs.value.listFilter)
+		flatOrder(
+			store.agents,
+			prefs.value.groupBy,
+			prefs.value.sort,
+			prefs.value.listFilter,
+			prefs.value.herdrLook ? 'herdr' : 'bordr'
+		)
 	);
 	const position = $derived(order.indexOf(detail.paneId));
 

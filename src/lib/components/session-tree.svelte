@@ -12,7 +12,7 @@
 		nestAgents,
 		familyStatus,
 		nestWorktrees,
-		SECTION_LABEL,
+		sectionLabel,
 		trimFamily,
 		spaceHue,
 		spaceInitial
@@ -206,7 +206,7 @@
 					})
 				: `${pane.machine}/${pane.workspaceId}`;
 			const label = byPriority
-				? (SECTION_LABEL[key] ?? 'Other')
+				? sectionLabel(key, prefs.value.herdrLook ? 'herdr' : 'bordr')
 				: `${pane.machine ? `${pane.machine} · ` : ''}${pane.workspaceLabel}`;
 			const last = out.at(-1);
 			if (last?.key === key) last.families.push(family);
@@ -530,12 +530,14 @@
 											title="worktree of {workspace.worktree.repoName}"
 											aria-hidden="true">⑂</span
 										>
-									{:else}
+									{:else if prefs.value.herdrLook}
 										<span
 											class="flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold text-white"
 											style="background: hsl({spaceHue(name)} 45% 38%)"
 											aria-hidden="true">{spaceInitial(name)}</span
 										>
+									{:else}
+										{@render indicator(c.blocked > 0 ? 'blocked' : 'idle', true)}
 									{/if}
 									<span class="flex min-w-0 flex-1 items-baseline gap-1.5">
 										<span class="truncate text-[12.5px]">{name}</span>
@@ -555,7 +557,10 @@
 									{#if workspace.behind}<span class="shrink-0 font-mono text-[10px] text-behind"
 											>&darr;{workspace.behind}</span
 										>{/if}
-									{#if c.blocked > 0}{@render indicator('blocked', true)}{/if}
+									{#if prefs.value.herdrLook && c.blocked > 0}{@render indicator(
+											'blocked',
+											true
+										)}{/if}
 								</a>
 							{/if}
 						{/each}

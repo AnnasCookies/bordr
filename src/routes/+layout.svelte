@@ -148,6 +148,11 @@
 		root.setProperty('--s-other', String(scaleOther / 100));
 	});
 
+	// Herdr's status colours are scoped to this attribute in layout.css.
+	$effect(() => {
+		document.documentElement.dataset.look = prefs.value.herdrLook ? 'herdr' : 'bordr';
+	});
+
 	$effect(() => {
 		const dark = prefs.resolvedTheme === 'dark';
 		// Both classes are stamped: `.light` is what tells the pre-hydration

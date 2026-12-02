@@ -22,7 +22,19 @@
 	const key = $derived(live ? status : 'unknown');
 </script>
 
-{#if prefs.value.statusIndicators === 'text'}
+{#if !prefs.value.herdrLook && prefs.value.statusIndicators === 'dot'}
+	<span
+		class="shrink-0 rounded-full {live ? (STATUS_RAIL[status] ?? 'bg-idle-rail') : 'bg-edge'}"
+		style="width:{size * 0.6}px; height:{size * 0.6}px"
+		aria-hidden="true"
+	></span>
+{:else if !prefs.value.herdrLook && prefs.value.statusIndicators === 'symbol'}
+	<span
+		class="shrink-0 text-center font-mono leading-none {STATUS_INK[key] ?? 'text-faint'}"
+		style="width:{size}px; font-size:{size}px"
+		aria-hidden="true">{STATUS_SYMBOL[key] ?? '·'}</span
+	>
+{:else if prefs.value.statusIndicators === 'text'}
 	<span
 		class="shrink-0 truncate font-mono {STATUS_INK[key] ?? 'text-faint'}"
 		style="font-size:{size - 0.5}px"
@@ -30,7 +42,7 @@
 	>
 {:else}
 	<!--
-		Herdr's marks. Working is always the spinning ring in the working colour,
+		Herdr's marks (the Herdr look). Working is always the spinning ring in the working colour,
 		whichever of dot or symbol you chose, because a still glyph cannot say
 		"busy right now". The rest follow the choice: dots are a solid dot for
 		done, a hollow ring for idle and a red "!" badge for an agent that needs

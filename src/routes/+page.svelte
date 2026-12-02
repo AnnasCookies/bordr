@@ -11,7 +11,7 @@
 		collapseHome,
 		holdsAnswer,
 		partitionAgents,
-		SECTION_LABEL,
+		sectionLabel,
 		pickerKey,
 		rollupCounts,
 		type AnsweredMark
@@ -188,7 +188,13 @@
 	const blocked = $derived(store.agents.filter((a) => a.status === 'blocked').length);
 	const working = $derived(store.agents.filter((a) => a.status === 'working').length);
 	const split = $derived(
-		partitionAgents(store.agents, prefs.value.groupBy, prefs.value.sort, prefs.value.listFilter)
+		partitionAgents(
+			store.agents,
+			prefs.value.groupBy,
+			prefs.value.sort,
+			prefs.value.listFilter,
+			prefs.value.herdrLook ? 'herdr' : 'bordr'
+		)
 	);
 	/** How many rows the lit badge is hiding, for the strip's clear line. */
 	const hidden = $derived(
@@ -590,7 +596,11 @@
 				{#if split.blocked.length > 0}
 					<div class="mb-1.5 flex items-center gap-2">
 						<h2 class="font-mono text-[11px] text-blocked-ink">
-							{SECTION_LABEL.blocked} · {split.blocked.length}
+							{#if prefs.value.herdrLook}
+								{sectionLabel('blocked', 'herdr')} · {split.blocked.length}
+							{:else}
+								{sectionLabel('blocked')}
+							{/if}
 						</h2>
 						<span class="h-px flex-1 bg-blocked-edge"></span>
 					</div>

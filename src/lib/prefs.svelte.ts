@@ -204,6 +204,8 @@ export interface Prefs {
 	 */
 	harnessAccent: HarnessAccent;
 	statusIndicators: StatusIndicators;
+	/** Herdr's section names and order, status colours and marks, instead of bordr's own. */
+	herdrLook: boolean;
 	/**
 	 * How big each area is drawn, in percent: text, padding and icons together,
 	 * so a bigger button never leaves a small word in a big box.
@@ -377,6 +379,7 @@ export const DEFAULTS: Prefs = {
 	showThinking: true,
 	harnessAccent: 'edge',
 	statusIndicators: 'dot',
+	herdrLook: false,
 	scaleAnswers: 100,
 	scaleComposer: 100,
 	scaleHeader: 100,
@@ -561,6 +564,7 @@ export function normalisePrefs(raw: unknown): Prefs {
 		showThinking: bool(stored.showThinking, bool(stored.showWork, DEFAULTS.showThinking)),
 		harnessAccent: pick(stored.harnessAccent, ACCENTS, DEFAULTS.harnessAccent),
 		statusIndicators: pick(stored.statusIndicators, INDICATORS, DEFAULTS.statusIndicators),
+		herdrLook: bool(stored.herdrLook, DEFAULTS.herdrLook),
 		scaleAnswers: scale(stored.scaleAnswers, legacyTap),
 		scaleComposer: scale(stored.scaleComposer, legacyTap),
 		scaleHeader: scale(stored.scaleHeader, legacyTap),

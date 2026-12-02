@@ -1647,6 +1647,12 @@
 								How an agent's state shows in the side list. Symbol adds a shape to the colour, so
 								the list still sorts itself without relying on telling red from green.
 							</p>
+							<ToggleRow
+								label="Herdr look"
+								hint="Look like the Herdr app: its section names and order (Needs you, Done, Working, Idle), its status colours, a spinning ring for working, and a coloured letter for each space."
+								checked={prefs.value.herdrLook}
+								onchange={(v) => prefs.set('herdrLook', v)}
+							/>
 							<SettingRow
 								label="Pane view"
 								value={prefs.value.paneView}

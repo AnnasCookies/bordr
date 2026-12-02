@@ -11,7 +11,7 @@ import {
 	nestAgents,
 	trimFamily,
 	familyStatus,
-	SECTION_LABEL,
+	sectionLabel,
 	spaceHue,
 	spaceInitial,
 	partitionAgents,
@@ -102,8 +102,17 @@ describe('compareAgentPriority', () => {
 });
 
 describe('sortAgents', () => {
-	it('orders by status then title by default, in Herdr order: finished before running', () => {
+	it('orders by status then title by default', () => {
 		expect(sortAgents(FLEET, 'status-title').map((a) => a.title)).toEqual([
+			'alpha',
+			'beta',
+			'delta',
+			'gamma'
+		]);
+	});
+
+	it('puts finished work before running work in the Herdr look', () => {
+		expect(sortAgents(FLEET, 'status-title', 'herdr').map((a) => a.title)).toEqual([
 			'alpha', // blocked
 			'delta', // done
 			'beta', // working
@@ -151,7 +160,25 @@ describe('partitionAgents', () => {
 
 	it('groups by status in the documented order and omits empty statuses', () => {
 		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
+		expect(groups.map((g) => g.left)).toEqual(['working · 1', 'done · 1', 'idle · 1']);
+	});
+
+	it("groups by status in Herdr's order and names in the Herdr look", () => {
+		const { groups } = partitionAgents(FLEET, 'status', 'status-title', null, 'herdr');
 		expect(groups.map((g) => g.left)).toEqual(['Done · 1', 'Working · 1', 'Idle · 1']);
+		const titles = (ids: string[]) => ids.map((id) => FLEET.find((a) => a.paneId === id)?.title);
+		expect(titles(flatOrder(FLEET, 'status', 'status-title', null, 'herdr'))).toEqual([
+			'alpha',
+			'delta',
+			'beta',
+			'gamma'
+		]);
+		expect(titles(flatOrder(FLEET, 'status', 'status-title'))).toEqual([
+			'alpha',
+			'beta',
+			'delta',
+			'gamma'
+		]);
 	});
 
 	it('groups by harness alphabetically', () => {
@@ -526,12 +553,21 @@ describe("Herdr's order and names", () => {
 		]);
 	});
 
-	it('names the sections the way Herdr does', () => {
-		expect(['blocked', 'done', 'working', 'idle'].map((s) => SECTION_LABEL[s])).toEqual([
+	it('names the sections the way Herdr does in the Herdr look, and plainly otherwise', () => {
+		const statuses = ['blocked', 'done', 'working', 'idle', 'unknown'];
+		expect(statuses.map((s) => sectionLabel(s, 'herdr'))).toEqual([
 			'Needs you',
 			'Done',
 			'Working',
-			'Idle'
+			'Idle',
+			'Other'
+		]);
+		expect(statuses.map((s) => sectionLabel(s))).toEqual([
+			'needs you',
+			'done',
+			'working',
+			'idle',
+			'unknown'
 		]);
 	});
 
@@ -552,7 +588,7 @@ describe('partitionAgents with sub-agents', () => {
 
 	it('puts a family in the group of its most urgent member, kids underneath, listed once', () => {
 		const { groups } = partitionAgents(fleet, 'status', 'status-title');
-		expect(groups.map((g) => g.left)).toEqual(['Working · 1', 'Idle · 1']);
+		expect(groups.map((g) => g.left)).toEqual(['working · 1', 'idle · 1']);
 		expect(groups[0].agents.map((a) => a.paneId)).toEqual(['p']);
 		expect(groups[0].kids?.p.map((k) => [k.agent.paneId, k.depth])).toEqual([
 			['k1', 1],
