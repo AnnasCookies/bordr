@@ -36,3 +36,8 @@ export function tabName(label: string): string {
 	// would lose the only thing distinguishing it from every other tab.
 	return stripped || label.trim();
 }
+
+/** herdr's default space names: a number, or the folder when it is `~`, `/` or a drive. */
+export function isDefaultSpaceName(label: string): boolean {
+	return /^(\d+|~|\/|[A-Za-z]:\\?)$/.test(label);
+}

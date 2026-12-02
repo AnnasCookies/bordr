@@ -8,6 +8,7 @@
 export const SECTIONS = [
 	'agents list',
 	'appearance',
+	'buttons & text',
 	'header',
 	'workspaces & panes',
 	'input',

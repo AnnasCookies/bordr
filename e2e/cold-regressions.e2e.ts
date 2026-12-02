@@ -336,7 +336,7 @@ test('settings stay balanced on desktop and finger-sized on phones', async ({ pa
 	expect(Math.abs(leftGap - rightGap)).toBeLessThan(16);
 
 	await page.setViewportSize({ width: 320, height: 568 });
-	await expect(page.locator('main details[data-section]')).toHaveCount(8);
+	await expect(page.locator('main details[data-section]')).toHaveCount(9);
 	const header = page.locator('details[data-section="header"]');
 	await expect
 		.poll(async () => (await header.locator('summary').boundingBox())?.height ?? 0)

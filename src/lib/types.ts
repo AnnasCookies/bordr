@@ -20,6 +20,8 @@ export interface AgentSummary {
 	seq: number;
 	/** Target/session that supplied a remote snapshot, used to bind read acknowledgements. */
 	readScope?: string;
+	/** The machine this agent runs on, by its label; absent for this host. */
+	machine?: string;
 	workspaceId: string;
 	workspaceLabel: string;
 	tabId: string;
@@ -33,6 +35,11 @@ export interface AgentSummary {
 	 * nothing the pane address does not.
 	 */
 	tabLabel: string;
+	/**
+	 * The agent that started this one, when herdr-core says so. Absent on the
+	 * TUI backend and for anything not started by another agent.
+	 */
+	parentPaneId?: string;
 	/**
 	 * One line of "what is this pane doing" for the list row. Filled by the
 	 * projector; the list falls back to the cwd when no adapter matched.
@@ -180,6 +187,13 @@ export interface PaneNode {
 	title: string;
 	cwd: string;
 	focused: boolean;
+	/** The terminal's own name (`hc run --name`), when it has one. */
+	name?: string;
+	/**
+	 * The pane that started this one (a sub-agent, a worker, a watcher).
+	 * Only herdr-core says so; the TUI backend leaves it out and the list stays flat.
+	 */
+	parentPaneId?: string;
 }
 
 export interface TabNode {

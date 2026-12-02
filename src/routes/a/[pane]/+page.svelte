@@ -15,6 +15,14 @@
 	import { prefs } from '#lib/prefs.svelte.js';
 	import { agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
 	import {
+		shownChecked,
+		tickKey,
+		TICK_HOLD_MS,
+		withoutTick,
+		withTick,
+		type PendingTicks
+	} from '#lib/optimistic-ticks.js';
+	import {
 		decideSwipe,
 		dragTarget,
 		inEdgeZone,
@@ -344,6 +352,13 @@
 	 * next tap sends a second keystroke to a terminal.
 	 */
 	let sendingIndex = $state(-1);
+	/**
+	 * Boxes just ticked, drawn at once while the server confirms: on a bad link
+	 * the box sat unchanged for seconds and the next tap un-ticked it.
+	 */
+	let pendingTicks = $state<PendingTicks>({});
+	/** Boxes tapped while an earlier tick was still going out, in tap order. */
+	let tickQueue = $state<number[]>([]);
 	let stopping = $state(false);
 
 	/**
@@ -1318,7 +1333,13 @@
 	 * rather than by dropping the filter behind your back.
 	 */
 	const order = $derived(
-		flatOrder(store.agents, prefs.value.groupBy, prefs.value.sort, prefs.value.listFilter)
+		flatOrder(
+			store.agents,
+			prefs.value.groupBy,
+			prefs.value.sort,
+			prefs.value.listFilter,
+			prefs.value.herdrLook ? 'herdr' : 'bordr'
+		)
 	);
 	const position = $derived(order.indexOf(detail.paneId));
 
@@ -2267,10 +2288,34 @@
 		index: number,
 		text?: string,
 		submit = false,
-		target?: TerminalAnswerTarget
+		target?: TerminalAnswerTarget,
+		queued = false
 	): Promise<boolean> {
 		const paneId = target?.paneId ?? detail.paneId;
 		const scope = target?.scope ?? detail.readScope ?? '';
+		// A tap on another box while one is still going out is kept, not dropped:
+		// ticks are relative key presses, so they go one after another in order.
+		if (
+			busy &&
+			!target &&
+			!submit &&
+			text === undefined &&
+			index >= 0 &&
+			detail.picker?.multi &&
+			detail.picker.options.find((o) => o.index === index)?.checked !== undefined &&
+			paneId === detail.paneId
+		) {
+			const tick = tickKey(paneId, pickerIdentity(detail.picker), index);
+			const chose = detail.picker.options.find((o) => o.index === index);
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, chose?.checked === true)
+			);
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+			tickQueue = [...tickQueue, index];
+			return false;
+		}
 		if (
 			busy ||
 			paneId !== detail.paneId ||
@@ -2303,6 +2348,20 @@
 		// is what answers it, so ticking gets no bubble. Null matches no row, so
 		// the retire and confirm paths below leave the list alone.
 		const echo = echoesAnswer(picker) ? ++pendingSeq : null;
+		// A checkbox flips on the spot. Taken back below if the send does not go.
+		const tick =
+			picker?.multi && !submit && text === undefined && index >= 0 && chose?.checked !== undefined
+				? tickKey(paneId, dialog, index)
+				: null;
+		if (tick && !queued) {
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, chose?.checked === true)
+			);
+			// A tick the server never confirms must not leave a guess on screen.
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+		}
 		if (echo !== null) {
 			// Gone at the tap. On a slow link the reply is seconds away and a card
 			// that sits there untouched reads as a dead button. Every way the send
@@ -2353,6 +2412,7 @@
 			// which could answer twice. A refusal ("option 4 is not on
 			// screen") is different again and carries the server's reason.
 			if (!r.ok) {
+				if (tick) pendingTicks = withoutTick(pendingTicks, tick);
 				// Refused: take the echo back, or the screen would claim an answer
 				// that never left.
 				pendingSends = pendingSends.filter((p) => p.id !== echo);
@@ -2383,6 +2443,7 @@
 				}
 			}
 		} catch (e) {
+			if (tick) pendingTicks = withoutTick(pendingTicks, tick);
 			if (echo !== null) removeStoredPending(paneId, echo);
 			if (detail.paneId === paneId) {
 				pendingSends = pendingSends.filter((p) => p.id !== echo);
@@ -2396,6 +2457,17 @@
 			sendingScope = '';
 		}
 		refreshSoon();
+		const next = ok ? tickQueue[0] : undefined;
+		if (next !== undefined) {
+			tickQueue = tickQueue.slice(1);
+			void answer(next, undefined, false, undefined, true);
+		} else {
+			// A failed tick ends the run: what is left was a guess on top of it.
+			for (const i of tickQueue) {
+				pendingTicks = withoutTick(pendingTicks, tickKey(paneId, dialog, i));
+			}
+			tickQueue = [];
+		}
 		return ok;
 	}
 
@@ -3238,7 +3310,7 @@
 	-->
 	{#if (wideScreen || prefs.value.workControl === 'header') && toolCount > 0 && !layout.tight}
 		<button
-			class="flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {showTools
+			class="zm-header flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {showTools
 				? 'border-working-halo bg-working-bg text-working'
 				: 'border-edge text-muted'}"
 			aria-label={showTools ? 'Hide tools' : 'Show tools'}
@@ -3253,8 +3325,8 @@
 	{/if}
 	{#if wideScreen}
 		<button
-			class="flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {prefs.value
-				.showThinking
+			class="zm-header flex h-9 shrink-0 items-center rounded-full border px-3 text-[12px] {prefs
+				.value.showThinking
 				? 'border-working-halo bg-working-bg text-working'
 				: 'border-edge text-muted'}"
 			aria-label={prefs.value.showThinking ? 'Hide thinking' : 'Show thinking'}
@@ -3266,7 +3338,7 @@
 	{/if}
 	{#if detail.status === 'working'}
 		<button
-			class="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-edge px-3 text-[13px] font-medium disabled:opacity-50"
+			class="zm-header flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-edge px-3 text-[13px] font-medium disabled:opacity-50"
 			disabled={stopping}
 			onclick={stop}
 		>
@@ -3274,7 +3346,7 @@
 				<Spinner size={12} label="Stopping" />
 			{:else}
 				<span
-					class="h-2 w-2 rounded-full bg-working ring-[3px] ring-working-halo"
+					class="h-2 w-2 rounded-full bg-status-working ring-[3px] ring-status-working-halo"
 					aria-hidden="true"
 				></span>
 			{/if}
@@ -3287,7 +3359,7 @@
 		now was the AGENT — the workspace around it was read-only.
 	-->
 	<button
-		class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge text-faint"
+		class="zm-header flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-edge text-faint"
 		aria-label="Pane and tab controls"
 		onclick={() => {
 			contextControlTarget = null;
@@ -3306,7 +3378,7 @@
 			else, so a toggle you set once gives way to it.
 		-->
 		<button
-			class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border {watched
+			class="zm-header flex h-9 w-9 shrink-0 items-center justify-center rounded-full border {watched
 				? 'border-blocked-edge bg-blocked-bg text-blocked-ink'
 				: 'border-edge text-faint'}"
 			aria-label={watched ? 'Stop notifying on done' : 'Notify on every done'}
@@ -3393,7 +3465,7 @@
 									? `run ${run.termination} · results missing`
 									: 'awaiting results'}</span
 							>
-							<span class="max-w-[10rem] truncate font-mono text-working">{run.name}</span>
+							<span class="max-w-[10rem] truncate font-mono text-status-working">{run.name}</span>
 							<span class="font-mono text-[10px] text-faint">{run.done}/{run.total}</span>
 						</span>
 					{/each}
@@ -3413,7 +3485,7 @@
 							{#if !sub.done && sub.workflow}
 								<span class="font-mono text-[10px] text-faint">no result recorded</span>
 							{:else if !sub.done}<Spinner size={11} label="running" />{/if}
-							<span class="font-mono {sub.done ? 'text-muted' : 'text-working'}"
+							<span class="font-mono {sub.done ? 'text-muted' : 'text-status-working'}"
 								>{sub.agentType}</span
 							>
 							<span class="max-w-[9rem] truncate text-muted">{sub.description}</span>
@@ -3908,7 +3980,7 @@
 									<div class="flex items-center gap-1.5 font-mono text-[11px] text-muted">
 										{#each [0, 1, 2] as n (n)}
 											<span
-												class="h-1 w-1 rounded-full bg-working motion-safe:animate-[bordr-pulse_1.2s_ease-in-out_infinite]"
+												class="h-1 w-1 rounded-full bg-status-working motion-safe:animate-[bordr-pulse_1.2s_ease-in-out_infinite]"
 												style="animation-delay: {n * 0.2}s; opacity: {1 - n * 0.35}"
 											></span>
 										{/each}
@@ -4154,125 +4226,127 @@
 					on the host. The box says so before you send it, because the two are
 					one keystroke apart and only one of them is undoable.
 				-->
-					<div
-						class="flex items-end gap-1.5 rounded-xl border p-2 {isShell
-							? 'border-working bg-working-bg'
-							: 'border-edge bg-card'}"
-					>
-						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {showControls
-								? 'bg-working-bg text-working'
-								: 'text-muted'}"
-							aria-label="Manual controls"
-							aria-pressed={showControls}
-							onclick={toggleControls}
+					<div class="zm-composer tap-wrap">
+						<div
+							class="tap-composer flex items-end gap-1.5 rounded-xl border p-2 {isShell
+								? 'border-working bg-working-bg'
+								: 'border-edge bg-card'}"
 						>
-							<Icon name="keyboard" size={19} />
-						</button>
-						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
-							aria-label="Attach files"
-							onclick={() => fileInput?.click()}
-						>
-							<Icon name="paperclip" size={19} />
-						</button>
-						<!--
+							<button
+								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {showControls
+									? 'bg-working-bg text-working'
+									: 'text-muted'}"
+								aria-label="Manual controls"
+								aria-pressed={showControls}
+								onclick={toggleControls}
+							>
+								<Icon name="keyboard" size={19} />
+							</button>
+							<button
+								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+								aria-label="Attach files"
+								onclick={() => fileInput?.click()}
+							>
+								<Icon name="paperclip" size={19} />
+							</button>
+							<!--
 							No `accept`. With `image/*` Android offers the camera and the
 							gallery only; with nothing it offers its whole chooser — camera,
 							photos and files, the one Teams and WhatsApp open.
 						-->
-						<input
-							bind:this={fileInput}
-							type="file"
-							multiple
-							class="hidden"
-							onchange={(e) => void addFiles(e.currentTarget)}
-						/>
-						<!--
+							<input
+								bind:this={fileInput}
+								type="file"
+								multiple
+								class="hidden"
+								onchange={(e) => void addFiles(e.currentTarget)}
+							/>
+							<!--
 							pr-2, not scrollbar-gutter: once the draft is long enough to
 							scroll, a phone draws its scrollbar as an OVERLAY, on top of
 							the text rather than beside it, and clipped the last character
 							of every wrapped line. A reserved gutter does nothing about an
 							overlay; padding is what moves the text out from under it.
 						-->
-						<!--
+							<!--
 							A shell line is case sensitive, and a phone turns `! git` into
 							`! Git` (command not found), so the keyboard stays out of it.
 						-->
-						<!--
+							<!--
 							`aria-label` as well as the placeholder. The placeholder says what
 							this box does RIGHT NOW — run a command on the host, answer the
 							question on screen — which is useful and is exactly why it cannot
 							be the name: it moves with the pane's state, and a placeholder
 							disappears the moment you type into it.
 						-->
-						<textarea
-							data-draft-saved
-							bind:this={textarea}
-							bind:value={draft}
-							onfocus={holdComposerRefresh}
-							oninput={holdComposerRefresh}
-							onblur={onComposerBlur}
-							onkeydown={onKeydown}
-							onpaste={onPaste}
-							rows="1"
-							aria-label="Message"
-							autocapitalize={shellKeyboard ? 'off' : undefined}
-							autocomplete={shellKeyboard ? 'off' : undefined}
-							spellcheck={shellKeyboard ? false : undefined}
-							{...shellKeyboard ? { autocorrect: 'off' } : {}}
-							placeholder={isShell
-								? 'Runs on the host…'
-								: detail.picker
-									? writeIn
-										? 'Type your answer, then send…'
-										: 'Type into the question…'
-									: 'Type a reply…'}
-							class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
-						></textarea>
-						{#if speechSupported}
-							{#if dictating}
-								<button
-									class="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
-									aria-label="Stop dictation"
-									onclick={toggleDictation}
-								>
-									<span class="h-2.5 w-2.5 rounded-[2px] bg-danger" aria-hidden="true"></span>
-									<span class="flex items-end gap-px" aria-hidden="true">
-										{#each [3, 6, 4, 8, 5, 9, 4, 7, 3, 6] as h, n (n)}
-											<span
-												class="w-px bg-danger motion-safe:animate-[bordr-pulse_1s_ease-in-out_infinite]"
-												style="height: {h}px; animation-delay: {n * 0.08}s"
-											></span>
-										{/each}
-									</span>
-									<span class="font-mono text-[11px] text-danger-ink">stop</span>
-								</button>
-							{:else}
-								<button
-									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
-									aria-label="Dictate"
-									onclick={toggleDictation}
-								>
-									<Icon name="mic" size={19} />
-								</button>
+							<textarea
+								data-draft-saved
+								bind:this={textarea}
+								bind:value={draft}
+								onfocus={holdComposerRefresh}
+								oninput={holdComposerRefresh}
+								onblur={onComposerBlur}
+								onkeydown={onKeydown}
+								onpaste={onPaste}
+								rows="1"
+								aria-label="Message"
+								autocapitalize={shellKeyboard ? 'off' : undefined}
+								autocomplete={shellKeyboard ? 'off' : undefined}
+								spellcheck={shellKeyboard ? false : undefined}
+								{...shellKeyboard ? { autocorrect: 'off' } : {}}
+								placeholder={isShell
+									? 'Runs on the host…'
+									: detail.picker
+										? writeIn
+											? 'Type your answer, then send…'
+											: 'Type into the question…'
+										: 'Type a reply…'}
+								class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+							></textarea>
+							{#if speechSupported}
+								{#if dictating}
+									<button
+										class="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
+										aria-label="Stop dictation"
+										onclick={toggleDictation}
+									>
+										<span class="h-2.5 w-2.5 rounded-[2px] bg-danger" aria-hidden="true"></span>
+										<span class="flex items-end gap-px" aria-hidden="true">
+											{#each [3, 6, 4, 8, 5, 9, 4, 7, 3, 6] as h, n (n)}
+												<span
+													class="w-px bg-danger motion-safe:animate-[bordr-pulse_1s_ease-in-out_infinite]"
+													style="height: {h}px; animation-delay: {n * 0.08}s"
+												></span>
+											{/each}
+										</span>
+										<span class="font-mono text-[11px] text-danger-ink">stop</span>
+									</button>
+								{:else}
+									<button
+										class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+										aria-label="Dictate"
+										onclick={toggleDictation}
+									>
+										<Icon name="mic" size={19} />
+									</button>
+								{/if}
 							{/if}
-						{/if}
-						<button
-							class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
-							attachments.length > 0
-								? 'bg-working'
-								: 'bg-idle-rail'}"
-							aria-label="Send"
-							disabled={busy || preparing > 0}
-							onclick={send}
-						>
-							{#if busy || preparing > 0}
-								<Spinner size={17} label="Sending" />
-							{:else}
-								<Icon name="arrow-up" size={19} />
-							{/if}
-						</button>
+							<button
+								class="tap-44 tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
+								attachments.length > 0
+									? 'bg-working'
+									: 'bg-idle-rail'}"
+								aria-label="Send"
+								disabled={busy || preparing > 0}
+								onclick={send}
+							>
+								{#if busy || preparing > 0}
+									<Spinner size={17} label="Sending" />
+								{:else}
+									<Icon name="arrow-up" size={19} />
+								{/if}
+							</button>
+						</div>
 					</div>
 
 					{#if dictating}
@@ -4358,29 +4432,35 @@
 				{#if detail.picker.question}
 					<p class="mt-1.5 text-[15px]">{detail.picker.question}</p>
 				{/if}
-				<div class="mt-2 flex flex-col gap-1.5">
+				<div class="zm-answers mt-2 flex flex-col gap-1.5">
 					{#each detail.picker.options as option (option.index)}
 						{@const sending = sendingIndex === option.index}
+						{@const ticked = shownChecked(
+							pendingTicks,
+							tickKey(detail.paneId, pickerKey, option.index),
+							option.checked === true
+						)}
 						<button
 							class="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[14px] transition-opacity {busy &&
-							!sending
+							!sending &&
+							!detail.picker.multi
 								? 'opacity-40'
 								: ''} {sending ? 'animate-pulse' : ''} {detail.picker.multi
-								? option.selected
+								? ticked
 									? 'border border-working bg-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'
-								: option.selected
+								: option.selected || sending
 									? 'bg-ink text-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'}"
-							disabled={busy}
+							disabled={busy && !detail.picker.multi}
 							aria-pressed={option.writeIn ? writeIn?.index === option.index : undefined}
 							onclick={() => (option.writeIn ? startWriteIn(option) : answer(option.index))}
 						>
-							{#if detail.picker.multi}
+							{#if detail.picker.multi && option.checked !== undefined}
 								<span
-									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[12px] {option.checked
+									class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-[12px] {ticked
 										? 'bg-working text-white'
-										: 'border-[1.5px] border-idle-rail'}">{option.checked ? '✓' : ''}</span
+										: 'border-[1.5px] border-idle-rail'}">{ticked ? '✓' : ''}</span
 								>
 							{:else if sending}
 								<!-- In place of the number, not beside it: the row must not
@@ -4403,7 +4483,7 @@
 				</div>
 				{#if detail.picker.multi}
 					<button
-						class="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-[14px] font-medium text-card disabled:opacity-50"
+						class="zm-answers mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-[14px] font-medium text-card disabled:opacity-50"
 						disabled={busy}
 						onclick={() => answer(-1, undefined, true)}
 					>
