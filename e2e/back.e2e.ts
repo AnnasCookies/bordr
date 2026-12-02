@@ -271,9 +271,10 @@ test('back returns to the agents list from deep in Files', async ({ page }) => {
 test('a link back to the agents list steps back rather than stacking another', async ({ page }) => {
 	await page.goto('/');
 	const before = await page.evaluate(() => history.length);
-	await page.getByRole('link', { name: 'Settings' }).first().click();
+	// Exact: an agent titled "… settings missing" is also a link named Settings.
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
 	await expect(page).toHaveURL(/\/settings/);
-	await page.getByRole('link', { name: 'Agents' }).first().click();
+	await page.getByRole('link', { name: 'Agents', exact: true }).first().click();
 	await expect(page).toHaveURL(/\/$|\/\?/);
 	// history.length never shrinks; a step back leaves it where the push put it.
 	expect(await page.evaluate(() => history.length)).toBe(before + 1);
@@ -316,6 +317,11 @@ test('a screen has one back arrow, and it goes one level up', async ({ page }) =
 });
 
 test("the sidebar toggles to Herdr's grouped workspace, tab and pane order", async ({ page }) => {
+	// Started agents mixed in rather than nested, so the list is exactly the agent
+	// panes in tree order; nesting has its own unit tests.
+	await page.addInitScript(() => {
+		localStorage.setItem('bordr-prefs', JSON.stringify({ treeKids: 'flat' }));
+	});
 	await page.goto('/');
 	await page.getByRole('button', { name: 'Workspaces', exact: true }).click();
 
@@ -324,23 +330,30 @@ test("the sidebar toggles to Herdr's grouped workspace, tab and pane order", asy
 	await order.click();
 	await expect(order).toHaveAccessibleName('Agent order: grouped. Switch to priority');
 
-	const expected = await page.evaluate(async () => {
-		const response = await fetch('/api/panes');
-		const body = await response.json();
-		return body.workspaces.flatMap(
-			(workspace: { tabs: Array<{ panes: Array<{ paneId: string; hasAgent: boolean }> }> }) =>
-				workspace.tabs.flatMap((tab) =>
-					tab.panes.filter((pane) => pane.hasAgent).map((pane) => pane.paneId)
-				)
-		);
-	});
+	// Other machines' trees arrive after the first paint, so read both sides
+	// together until they agree rather than counting once.
 	const links = page.locator('[data-agent-list] a[href^="/a/"]');
-	await expect(links).toHaveCount(expected.length, { timeout: 10_000 });
-	const actual = await links.evaluateAll((rows) =>
-		rows.map((row) => decodeURIComponent((row.getAttribute('href') ?? '').replace('/a/', '')))
-	);
-
-	expect(actual).toEqual(expected);
+	await expect
+		.poll(
+			async () => {
+				const expected = await page.evaluate(async () => {
+					const response = await fetch('/api/panes');
+					const body = await response.json();
+					return body.workspaces.flatMap(
+						(workspace: { tabs: Array<{ panes: Array<{ paneId: string; hasAgent: boolean }> }> }) =>
+							workspace.tabs.flatMap((tab) =>
+								tab.panes.filter((pane) => pane.hasAgent).map((pane) => pane.paneId)
+							)
+					);
+				});
+				const actual = await links.evaluateAll((rows) =>
+					rows.map((row) => decodeURIComponent((row.getAttribute('href') ?? '').replace('/a/', '')))
+				);
+				return JSON.stringify(actual) === JSON.stringify(expected) && expected.length > 0;
+			},
+			{ timeout: 15_000 }
+		)
+		.toBe(true);
 
 	await order.click();
 	await expect(order).toHaveAccessibleName('Agent order: priority. Switch to grouped');
