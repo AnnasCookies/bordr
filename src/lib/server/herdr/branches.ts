@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { runOn, shellQuote, connectionKey } from './connections';
@@ -41,6 +41,11 @@ export interface BranchInfo {
 	behind: number;
 	/** The branch's page on GitHub, or empty when there isn't one to link to. */
 	url: string;
+	/**
+	 * Which repository this directory is a checkout of, read from git itself.
+	 * Only filled for local directories, and only used when herdr did not say.
+	 */
+	repo?: { key: string; name: string; linked: boolean };
 }
 
 const NO_BRANCH: BranchInfo = { branch: '', ahead: 0, behind: 0, url: '' };
@@ -96,6 +101,24 @@ function gitOut(cwd: string, args: string[]): Promise<string> {
 		);
 		child.on('error', () => resolve(''));
 	});
+}
+
+/**
+ * The repository a local directory belongs to, and whether it is a linked
+ * worktree. Herdr's own sidebar decides the same way: the common git dir names
+ * the repo, and a checkout whose own `.git` is not that dir is a worktree.
+ * Reading it from git, not the path, so a worktree made by `wtree` anywhere
+ * still nests under its main checkout.
+ */
+export function parseRepo(text: string): BranchInfo['repo'] {
+	const [common, top] = text.split('\n').map((l) => l.trim());
+	if (!common || !top) return undefined;
+	return {
+		key: common,
+		// `<repo>/.git` is the common dir of a normal clone; its parent names the repo.
+		name: basename(common.endsWith('/.git') ? dirname(common) : common),
+		linked: common !== `${top}/.git`
+	};
 }
 
 /**
@@ -187,7 +210,15 @@ async function localBranches(cwds: string[]): Promise<Map<string, BranchInfo>> {
 			branch
 				? {
 						...(await localCounts(cwd)),
-						url: await localRemote(cwd)
+						url: await localRemote(cwd),
+						repo: parseRepo(
+							await gitOut(cwd, [
+								'rev-parse',
+								'--path-format=absolute',
+								'--git-common-dir',
+								'--show-toplevel'
+							])
+						)
 					}
 				: { ahead: 0, behind: 0, url: '' }
 		)

@@ -11,12 +11,23 @@
 		collapseHome,
 		holdsAnswer,
 		partitionAgents,
+		sectionLabel,
 		pickerKey,
 		rollupCounts,
 		type AnsweredMark
 	} from '#lib/grouping.js';
 	import { harnessText, STATUS_INK, STATUS_RAIL } from '#lib/theme.js';
 	import AgentRow from '#lib/components/agent-row.svelte';
+	import {
+		shownChecked,
+		tickKey,
+		TICK_HOLD_MS,
+		withoutTick,
+		withTick,
+		type PendingTicks
+	} from '#lib/optimistic-ticks.js';
+	import ChildRow from '#lib/components/child-row.svelte';
+	import AgentCompactRow from '#lib/components/agent-compact-row.svelte';
 	import ConnectionBanner from '#lib/components/connection-banner.svelte';
 	import InstallPrompt from '#lib/components/install-prompt.svelte';
 	import AppHeader from '#lib/components/app-header.svelte';
@@ -80,6 +91,12 @@
 	 * one now carries a spinner and the rest simply wait.
 	 */
 	let answering = $state('');
+	/**
+	 * Boxes you have just ticked, shown at once while the server confirms, so a
+	 * slow connection does not leave the box unchanged and invite a second tap
+	 * that would un-tick it.
+	 */
+	let pendingTicks = $state<PendingTicks>({});
 	/**
 	 * Which option, not just which agent. Dimming all three said "something is
 	 * happening"; it did not say which one you had chosen, and on a slow round
@@ -171,7 +188,13 @@
 	const blocked = $derived(store.agents.filter((a) => a.status === 'blocked').length);
 	const working = $derived(store.agents.filter((a) => a.status === 'working').length);
 	const split = $derived(
-		partitionAgents(store.agents, prefs.value.groupBy, prefs.value.sort, prefs.value.listFilter)
+		partitionAgents(
+			store.agents,
+			prefs.value.groupBy,
+			prefs.value.sort,
+			prefs.value.listFilter,
+			prefs.value.herdrLook ? 'herdr' : 'bordr'
+		)
 	);
 	/** How many rows the lit badge is hiding, for the strip's clear line. */
 	const hidden = $derived(
@@ -206,7 +229,28 @@
 		}, 10_000);
 	}
 
-	async function answer(agent: AgentSummary, index: number) {
+	/** Boxes tapped while an earlier tick was still going out, in tap order. */
+	let tickQueue = $state<Array<{ agent: AgentSummary; index: number }>>([]);
+
+	async function answer(agent: AgentSummary, index: number, queued = false) {
+		const box = agent.picker?.options?.find((o) => o.index === index);
+		if (
+			answering === agent.paneId &&
+			agent.picker?.multi &&
+			box?.checked !== undefined &&
+			!queued
+		) {
+			// Another box while one is going out: shown now, sent after it, in order.
+			const key = tickKey(agent.paneId, pickerKey(agent.picker), index);
+			pendingTicks = withTick(
+				pendingTicks,
+				key,
+				!shownChecked(pendingTicks, key, box.checked === true)
+			);
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, key)), TICK_HOLD_MS);
+			tickQueue = [...tickQueue, { agent, index }];
+			return;
+		}
 		// A second tap while the first is in flight sends a SECOND keystroke to a
 		// terminal, not merely a repeat request. `disabled` lands a tick later
 		// than a fast double-tap does, so the guard has to be here too.
@@ -214,6 +258,22 @@
 		answering = agent.paneId;
 		answeringIndex = index;
 		const scope = agent.readScope ?? '';
+		// A checkbox flips on the spot; anything else is shown as pressed by the row.
+		const tick =
+			agent.picker?.multi && box?.checked !== undefined
+				? tickKey(agent.paneId, pickerKey(agent.picker), index)
+				: null;
+		if (tick && !queued) {
+			const option = agent.picker?.options?.find((o) => o.index === index);
+			pendingTicks = withTick(
+				pendingTicks,
+				tick,
+				!shownChecked(pendingTicks, tick, option?.checked === true)
+			);
+			// An answer the server never confirms must not leave a guess on screen.
+			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+		}
+		let sent = false;
 		try {
 			const response = await track(() =>
 				fetch(`/api/agents/${encodeURIComponent(agent.paneId)}/answer`, {
@@ -230,6 +290,7 @@
 				outcome?: string;
 				message?: string;
 			} | null;
+			sent = response.ok;
 			// Three distinct stories, and the reader needs to know which: the
 			// server refused it (the option was not on screen), it was sent but
 			// only the screen can confirm the menu moved, or nothing left the
@@ -259,8 +320,24 @@
 		} catch {
 			flagAnswer(agent.paneId, 'Nothing was sent — check the connection and try again.');
 		}
+		// Only a tick that never left is taken back at once; one that did stays
+		// until the screen agrees or the hold lapses.
+		if (tick && !sent) pendingTicks = withoutTick(pendingTicks, tick);
 		answering = '';
 		answeringIndex = -1;
+		const next = sent ? tickQueue.find((q) => q.agent.paneId === agent.paneId) : undefined;
+		if (next) {
+			tickQueue = tickQueue.filter((q) => q !== next);
+			void answer(next.agent, next.index, true);
+		} else {
+			for (const q of tickQueue.filter((q) => q.agent.paneId === agent.paneId)) {
+				pendingTicks = withoutTick(
+					pendingTicks,
+					tickKey(q.agent.paneId, pickerKey(q.agent.picker), q.index)
+				);
+			}
+			tickQueue = tickQueue.filter((q) => q.agent.paneId !== agent.paneId);
+		}
 	}
 
 	const GROUP_CHIPS: Array<{ v: GroupBy; l: string }> = [
@@ -290,7 +367,9 @@
 					{blocked} blocked
 				</span>
 			{:else if working > 0}
-				<span class="rounded-md bg-working-bg px-2 py-[3px] text-xs font-medium text-working">
+				<span
+					class="rounded-md bg-status-working-bg px-2 py-[3px] text-xs font-medium text-status-working"
+				>
 					{working} working
 				</span>
 			{/if}
@@ -300,7 +379,7 @@
 	{#snippet listActions()}
 		{#if screen.wide}
 			<button
-				class="flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
+				class="zm-other flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
 				onclick={() => (showNew = true)}
 			>
 				<Icon name="plus" size={16} /> New
@@ -322,7 +401,7 @@
 				here you cannot verify by tapping it to see what happens.
 			-->
 			<button
-				class="flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
+				class="zm-other flex h-9 w-9 items-center justify-center rounded-full {pushState === 'on'
 					? 'bg-done-bg text-done'
 					: 'text-faint active:bg-chip'}"
 				aria-label={pushState === 'on' ? 'Disable notifications' : 'Enable notifications'}
@@ -472,14 +551,14 @@
 							>
 								<span class="px-1 font-mono text-[10px] text-faint">Group</span>
 								<div
-									class="grid grid-cols-4 gap-0.5 rounded-lg bg-page p-0.5 sm:max-w-md sm:flex-1"
+									class="flex flex-wrap gap-0.5 rounded-lg bg-page p-0.5 sm:max-w-md sm:flex-1"
 									role="group"
 									aria-label="Group agents"
 								>
 									{#each GROUP_CHIPS as chip (chip.v)}
 										<button
-											class="min-h-9 rounded-md px-2 text-[11.5px] transition-colors {prefs.value
-												.groupBy === chip.v
+											class="zm-other min-h-9 flex-auto rounded-md px-2 text-[11.5px] whitespace-nowrap transition-colors {prefs
+												.value.groupBy === chip.v
 												? 'bg-chip text-ink shadow-sm'
 												: 'text-muted hover:text-ink'}"
 											aria-pressed={prefs.value.groupBy === chip.v}
@@ -508,7 +587,7 @@
 							{hidden} hidden</span
 						>
 						<button
-							class="shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
+							class="zm-other shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
 							onclick={() => prefs.set('listFilter', null)}>Show all</button
 						>
 					</div>
@@ -516,7 +595,13 @@
 
 				{#if split.blocked.length > 0}
 					<div class="mb-1.5 flex items-center gap-2">
-						<h2 class="font-mono text-[11px] text-blocked-ink">needs you</h2>
+						<h2 class="font-mono text-[11px] text-blocked-ink">
+							{#if prefs.value.herdrLook}
+								{sectionLabel('blocked', 'herdr')} · {split.blocked.length}
+							{:else}
+								{sectionLabel('blocked')}
+							{/if}
+						</h2>
 						<span class="h-px flex-1 bg-blocked-edge"></span>
 					</div>
 					<ul class="mb-4 grid grid-cols-1 gap-1.5 lg:grid-cols-2">
@@ -567,11 +652,18 @@
 											{#if agent.picker.question}
 												<p class="mt-2 text-[13.5px]">{agent.picker.question}</p>
 											{/if}
-											<div class="mt-2 flex flex-wrap gap-1.5">
+											<div class="zm-answers mt-2 flex flex-wrap gap-1.5">
 												{#each agent.picker.options.slice(0, 3) as option, i (option.index)}
 													{@const sending =
 														answering === agent.paneId && answeringIndex === option.index}
 													{@const multi = agent.picker.multi === true}
+													{@const ticked =
+														multi &&
+														shownChecked(
+															pendingTicks,
+															tickKey(agent.paneId, pickerKey(agent.picker), option.index),
+															option.checked === true
+														)}
 													<!--
 														On a checkbox picker a tap toggles one box, so the lit
 														buttons are the ticked ones rather than the first: the
@@ -580,14 +672,16 @@
 													-->
 													<button
 														class="flex items-center gap-2 rounded-[7px] px-3.5 py-2 text-[12.5px] transition-opacity {(
-															multi ? option.checked === true : i === 0
+															multi ? ticked : sending || (answering !== agent.paneId && i === 0)
 														)
 															? 'bg-ink text-card'
-															: 'bg-chip text-ink'} {answering === agent.paneId && !sending
+															: 'bg-chip text-ink'} {answering === agent.paneId &&
+														!sending &&
+														!multi
 															? 'opacity-40'
 															: ''} {sending ? 'animate-pulse' : ''}"
-														aria-pressed={multi ? option.checked === true : undefined}
-														disabled={answering === agent.paneId}
+														aria-pressed={multi ? ticked : undefined}
+														disabled={answering === agent.paneId && !multi}
 														onclick={() =>
 															// A write-in row needs text, and the composer is on the
 															// conversation: answering it from here confirmed it empty.
@@ -596,7 +690,7 @@
 																: answer(agent, option.index)}
 													>
 														{#if sending}<Spinner size={13} label="Sending your answer" />{/if}
-														{#if multi && option.checked}✓{/if}
+														{#if multi && ticked}✓{/if}
 														{option.index}. {option.label}{#if option.writeIn}<span
 																aria-hidden="true"
 															>
@@ -612,7 +706,8 @@
 												{#if agent.picker.options.length > 3 || agent.picker.multi}
 													<a
 														href={resolve('/a/[pane]', { pane: agent.paneId })}
-														class="rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink">Open</a
+														class="flex items-center rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
+														>Open</a
 													>
 												{/if}
 											</div>
@@ -660,10 +755,26 @@
 							{/if}
 						</div>
 					{/if}
-					<ul class="grid grid-cols-1 gap-1.5 lg:grid-cols-2">
+					<ul
+						class={prefs.value.homeView === 'rows'
+							? 'flex flex-col'
+							: 'grid grid-cols-1 gap-1.5 lg:grid-cols-2'}
+					>
 						{#each group.agents as agent (agent.paneId)}
 							<li class="min-w-0">
-								<AgentRow {agent} unread={unread(agent)} preview={previewOf(agent)} {query} />
+								{#if prefs.value.homeView === 'rows'}
+									<AgentCompactRow
+										{agent}
+										unread={unread(agent)}
+										preview={previewOf(agent)}
+										{query}
+									/>
+								{:else}
+									<AgentRow {agent} unread={unread(agent)} preview={previewOf(agent)} {query} />
+								{/if}
+								{#each group.kids?.[agent.paneId] ?? [] as kid (kid.agent.paneId)}
+									<ChildRow agent={kid.agent} depth={kid.depth} last={kid.last} />
+								{/each}
 							</li>
 						{/each}
 					</ul>
@@ -724,7 +835,7 @@
 		style="bottom: calc(env(safe-area-inset-bottom) + 4.5rem)"
 	>
 		<button
-			class="pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
+			class="zm-other pointer-events-auto flex h-[52px] w-[52px] items-center justify-center rounded-full bg-ink text-card shadow-[0_8px_20px_rgba(0,0,0,.2)]"
 			aria-label="New agent"
 			onclick={() => (showNew = true)}
 		>

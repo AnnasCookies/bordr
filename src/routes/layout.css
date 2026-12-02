@@ -89,9 +89,17 @@
 	--blocked-surface: #fffaf0;
 	--blocked-edge: #f1d59b;
 
+	/*
+	 * --working is bordr's accent (links, tabs, focus, selection), as it always
+	 * was. Herdr keeps accent and working apart, and so does this: the colour
+	 * that means "this agent is working" is --status-working.
+	 */
 	--working: #3558e6;
 	--working-bg: #e5ebff;
 	--working-halo: #dfe6ff;
+	--status-working: var(--working);
+	--status-working-bg: var(--working-bg);
+	--status-working-halo: var(--working-halo);
 
 	--done: #16a34a;
 	/*
@@ -169,6 +177,9 @@
 	--working: #60a5fa;
 	--working-bg: #1a2340; /* derived */
 	--working-halo: #1e2e52; /* derived */
+	--status-working: var(--working);
+	--status-working-bg: var(--working-bg);
+	--status-working-halo: var(--working-halo);
 
 	--done: #22c55e;
 	--net-live: #2dd4bf;
@@ -224,6 +235,9 @@
 	--color-working: var(--working);
 	--color-working-bg: var(--working-bg);
 	--color-working-halo: var(--working-halo);
+	--color-status-working: var(--status-working);
+	--color-status-working-bg: var(--status-working-bg);
+	--color-status-working-halo: var(--status-working-halo);
 
 	--color-done: var(--done);
 	--color-net-live: var(--net-live);
@@ -249,6 +263,36 @@
 	--color-html-chip: var(--html-chip);
 	--color-html-chip-ink: var(--html-chip-ink);
 	--color-mark: var(--mark);
+}
+
+/*
+ * The Herdr look (Settings): its status colours, read from its paper and
+ * graphite themes (theme().working, .blocked and .done). Scoped to the
+ * attribute the layout stamps, so bordr's own palette above is the default.
+ */
+html[data-look='herdr']:not(.dark) {
+	--blocked: #c93c2c;
+	--blocked-ink: #c93c2c;
+	--blocked-bg: #fbece9; /* derived */
+	--blocked-surface: #fdf3f1; /* derived */
+	--blocked-edge: #ecbbb5; /* derived */
+	--status-working: #9a6700;
+	--status-working-bg: #f3ede0; /* derived */
+	--status-working-halo: #ede4d1; /* derived */
+	--done: #2f6fe4;
+	--done-bg: #e6eefc; /* derived */
+}
+html.dark[data-look='herdr'] {
+	--blocked: #f0705f;
+	--blocked-ink: #f0705f;
+	--blocked-bg: #2d201e; /* derived */
+	--blocked-surface: #2d201e; /* derived */
+	--blocked-edge: #583230; /* derived */
+	--status-working: #e5c07b;
+	--status-working-bg: #342f25; /* derived */
+	--status-working-halo: #3c3529; /* derived */
+	--done: #76a8ff;
+	--done-bg: #242b38; /* derived */
 }
 
 html {
@@ -297,6 +341,55 @@ body {
  * buttons only so that a tap closes them; scaling the whole overlay would be
  * absurd.
  */
+/*
+ * How big each area is drawn. `zoom` scales the whole thing, text, padding and
+ * icons together, so a bigger button never leaves a small word in a big empty
+ * box. The numbers come from Settings and are 1 until you move a slider.
+ */
+.zm-answers {
+	zoom: var(--s-answers, 1);
+}
+.zm-composer {
+	zoom: var(--s-composer, 1);
+}
+.zm-header {
+	zoom: var(--s-header, 1);
+}
+.zm-menu {
+	zoom: var(--s-menu, 1);
+}
+.zm-other {
+	zoom: var(--s-other, 1);
+}
+
+/*
+ * The composer is one row while it fits. When the room runs out, whether from a
+ * narrow screen or a bigger scale, the text takes a line to itself and the
+ * buttons sit in a row beneath it with Send at the right. The measure is the
+ * composer's own width in its own (zoomed) units, so the point it switches at
+ * moves with the scale instead of being a guess about screen sizes.
+ */
+.tap-wrap {
+	container-type: inline-size;
+}
+.tap-composer textarea {
+	min-width: 0;
+	flex: 1 1 0;
+}
+@container (max-width: 19rem) {
+	.tap-composer {
+		flex-wrap: wrap;
+		align-items: center;
+	}
+	.tap-composer textarea {
+		order: -1;
+		flex: 1 1 100%;
+	}
+	.tap-composer .tap-send {
+		margin-left: auto;
+	}
+}
+
 button:not(:disabled):not(.no-press):active,
 a:not(.no-press):active,
 [role='button']:not([aria-disabled='true']):not(.no-press):active {

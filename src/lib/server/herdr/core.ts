@@ -1,8 +1,15 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { HerdrClient, HerdrRequestError } from './client';
 import { CORE_GENERATION } from './compat';
 import { coreCall, corePaint, coreSubscribe, coreType } from './core-wire';
-import { isTranscript, pickPiSession, piSessionDir, sessionForProcess } from './core-session';
+import {
+	agentBehind,
+	isTranscript,
+	pickPiSession,
+	piSessionDir,
+	sessionForProcess
+} from './core-session';
 import { paintToScreen } from './paint';
 import type { HerdrEvent } from './protocol';
 
@@ -42,6 +49,8 @@ interface Space {
 	id?: string;
 	name?: string;
 	folder?: string;
+	/** Set (and the id prefixed `<machine>/`) on another machine's space. */
+	machine?: string | null;
 	tabs?: Array<{ id?: string; name?: string; root?: unknown }>;
 }
 
@@ -74,6 +83,22 @@ export function agentKind(t: CoreTerminal): string {
 	const exe = baseName(t.foreground?.name ?? '');
 	if (KINDS.has(exe)) return exe;
 	return t.reported && app ? app : '';
+}
+
+/**
+ * This host's terminal with the agent behind a wrapper or a shell put in
+ * front, so its kind, transcript and status all follow the agent itself
+ * (core-session.ts agentBehind). A foreground that is already an agent is
+ * left alone.
+ */
+export function agentInFront(
+	t: CoreTerminal,
+	behind: typeof agentBehind = agentBehind
+): CoreTerminal['foreground'] {
+	const fg = t.foreground;
+	if (!fg?.pid || programKind(fg.argv) || KINDS.has(baseName(fg.name ?? ''))) return fg;
+	const inner = behind(fg.pid, (name) => KINDS.has(baseName(name)));
+	return inner ? { ...fg, pid: inner.pid, name: inner.name, argv: inner.argv } : fg;
 }
 
 /**
@@ -158,9 +183,11 @@ export function viaLoginShell(argv: string[], shell: string): string[] {
 	const name = baseName(shell);
 	if (!shell.startsWith('/') || !argv.length) return argv;
 	if (name === 'fish') return [shell, '-l', '-i', '-c', 'exec $argv', ...argv];
-	// `$0` is the agent's name, so `$@` is exactly argv.
+	// `$0` is the agent's name, so `$@` is exactly argv. No `exec`: a shell
+	// function of that name (its own temp folder, environment or memory)
+	// runs, as when the agent is typed at a prompt.
 	if (/^(bash|zsh|sh|dash|ksh|mksh)$/.test(name))
-		return [shell, '-l', '-i', '-c', 'exec "$@"', argv[0], ...argv];
+		return [shell, '-l', '-i', '-c', '"$@"', argv[0], ...argv];
 	return argv;
 }
 
@@ -304,10 +331,12 @@ export class CoreClient extends HerdrClient {
 	}
 
 	/**
-	 * Start a harness in a terminal of its own and return its address. Core
-	 * has no workspace to create; herdr-app files it where it likes, and
-	 * bordr lists it under "Other" until then. `herdr.seen=0` is what
-	 * herdr-app's docs/labels.md asks of a client that starts a terminal.
+	 * Start a harness in a terminal of its own and return its address.
+	 * herdr-app shows only terminals labelled `herdr.space=<id>`: the space
+	 * already open on this folder, else a new id, which Herdr turns into a
+	 * space named after the folder. Without it the terminal stays hidden and
+	 * bordr lists it under "Other". `herdr.seen=0` is what herdr-app's
+	 * docs/labels.md asks of a client that starts a terminal.
 	 */
 	async startAgent(
 		kind: string,
@@ -322,12 +351,33 @@ export class CoreClient extends HerdrClient {
 		const argv = viaLoginShell([kind, ...flags, ...args], shell);
 		const result = await this.call<{ address?: string; terminal?: { address?: string } }>(
 			'terminal.run',
-			{ argv, cwd, no_parent: true, labels: { 'herdr.seen': '0' } },
+			{
+				argv,
+				cwd,
+				no_parent: true,
+				labels: { 'herdr.seen': '0', 'herdr.space': await this.spaceFor(cwd) }
+			},
 			60_000
 		);
 		const address = result.address ?? result.terminal?.address;
 		if (!address) throw new HerdrRequestError('protocol_error', 'terminal.run returned no address');
 		return address;
+	}
+
+	/** This machine's own id (no `<machine>/` prefix) for the space on `cwd`, else a fresh one. */
+	private async spaceFor(cwd: string): Promise<string> {
+		const spaces = await this.view().then(
+			(v) => v.spaces,
+			() => [] as Space[]
+		);
+		const mine = (s: Space) =>
+			this.prefix
+				? s.machine === this.machine ||
+					!!s.id?.startsWith(this.prefix) ||
+					(!s.machine && !s.id?.includes('/'))
+				: !s.machine && !s.id?.includes('/');
+		const id = spaces.find((s) => s.id && s.folder === cwd && mine(s))?.id;
+		return id ? id.slice(id.lastIndexOf('/') + 1) : `sp${randomBytes(16).toString('hex')}`;
 	}
 
 	private call<T>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
@@ -355,6 +405,7 @@ export class CoreClient extends HerdrClient {
 				parent: t.parent && own(t.parent) ? bare(t.parent) : null
 			}));
 		if (this.prefix) await this.lookUpRemoteSessions(terminals);
+		else for (const t of terminals) t.foreground = agentInFront(t);
 		return { terminals, spaces, placed: placements(spaces) };
 	}
 
@@ -440,6 +491,8 @@ export class CoreClient extends HerdrClient {
 			state_change_seq: t.turn ?? 0,
 			...(session ? { agent_session: { value: session } } : {}),
 			name: t.name ?? '',
+			// Who started it, so the sidebar can nest sub-agents under their parent.
+			...(t.parent ? { parent_pane_id: t.parent } : {}),
 			terminal_title: t.title ?? '',
 			terminal_title_stripped: t.title ?? '',
 			cwd: t.cwd ?? '',
@@ -464,6 +517,12 @@ export class CoreClient extends HerdrClient {
 			machines?: Array<{ name: string; target?: string; state?: string }>;
 		}>('machine.list');
 		return result.machines ?? [];
+	}
+
+	/** The pid of this host's terminal's own program (stdin is the terminal); null for another machine's. */
+	async localPid(address: string): Promise<number | null> {
+		if (this.prefix || address.includes('/')) return null;
+		return (await this.terminal(address)).pid ?? null;
 	}
 
 	/** Whether this terminal is blocked right now, in the sense `agentStatus` gives the word. */

@@ -34,6 +34,11 @@ export interface AgentSummary {
 	 */
 	tabLabel: string;
 	/**
+	 * The agent that started this one, when herdr-core says so. Absent on the
+	 * TUI backend and for anything not started by another agent.
+	 */
+	parentPaneId?: string;
+	/**
 	 * One line of "what is this pane doing" for the list row. Filled by the
 	 * projector; the list falls back to the cwd when no adapter matched.
 	 */
@@ -77,6 +82,8 @@ export interface AgentSummary {
 }
 
 export interface AgentDetail extends AgentSummary {
+	/** The pane is asking for a password: the composer becomes a password field. */
+	secret?: boolean;
 	/**
 	 * The pane's own cwd, as herdr reports it — where a key sent to the
 	 * terminal would actually run.
@@ -180,6 +187,13 @@ export interface PaneNode {
 	title: string;
 	cwd: string;
 	focused: boolean;
+	/** The terminal's own name (`hc run --name`), when it has one. */
+	name?: string;
+	/**
+	 * The pane that started this one (a sub-agent, a worker, a watcher).
+	 * Only herdr-core says so; the TUI backend leaves it out and the list stays flat.
+	 */
+	parentPaneId?: string;
 }
 
 export interface TabNode {

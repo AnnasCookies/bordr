@@ -7,6 +7,9 @@
 		type Theme
 	} from '#lib/prefs.svelte.js';
 	import SettingRow from '#lib/components/setting-row.svelte';
+	import ScaleSlider from '#lib/components/scale-slider.svelte';
+	import StatusMark from '#lib/components/status-mark.svelte';
+	import { spaceHue, spaceInitial } from '#lib/grouping.js';
 	import ToggleRow from '#lib/components/toggle-row.svelte';
 	import ColourRow from '#lib/components/colour-row.svelte';
 	import TabBar from '#lib/components/tab-bar.svelte';
@@ -36,6 +39,10 @@
 		SoundAlerts,
 		GradientEnd,
 		StatusIndicators,
+		HomeView,
+		TreeShow,
+		TreeDetail,
+		TreeKids,
 		HarnessAccent,
 		StatusPosition,
 		ToolDetail,
@@ -279,6 +286,25 @@
 	 * and the nav sends a desktop straight there, so the card here that links to
 	 * it would only ever be a link to the page you just asked for.
 	 */
+	/** The app's own number for an area, moved while a slider is dragged so the change is seen at once. */
+	function live(name: string, percent: number) {
+		document.documentElement.style.setProperty(name, String(percent / 100));
+	}
+
+	const SCALES = [
+		'scaleAnswers',
+		'scaleComposer',
+		'scaleHeader',
+		'scaleMenu',
+		'scaleOther'
+	] as const;
+	const PRESETS: Record<string, number> = { normal: 100, large: 125, huge: 150 };
+	/** Which of the three one-tap sizes every area currently matches, if any. */
+	const scalePreset = $derived.by(() => {
+		const all = SCALES.map((k) => prefs.value[k]);
+		return Object.entries(PRESETS).find(([, n]) => all.every((v) => v === n))?.[0] ?? 'custom';
+	});
+
 	function shown(key: string): boolean {
 		if (!screen.wide) return true;
 		return !ROUTED.includes(key) && section === key;
@@ -1103,6 +1129,19 @@
 							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
 						>
 							<SettingRow
+								label="Home view"
+								value={prefs.value.homeView}
+								options={[
+									{ v: 'cards' as HomeView, l: 'Cards' },
+									{ v: 'rows' as HomeView, l: 'Compact rows' }
+								]}
+								onchange={(v) => prefs.set('homeView', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Cards show each agent in full. Compact rows give each a line, like Herdr's own list,
+								so far more fit on a phone. A question waiting on you is always a full card.
+							</p>
+							<SettingRow
 								label="Group by"
 								value={prefs.value.groupBy}
 								options={[
@@ -1209,6 +1248,176 @@
 							>
 								{#snippet preview()}{@render iconPreview()}{/snippet}
 							</ToggleRow>
+						</div>
+					</SettingsSection>
+				{/if}
+
+				{#if shown('buttons & text')}
+					<SettingsSection heading="buttons &amp; text">
+						<div
+							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
+						>
+							<SettingRow
+								label="Everything at once"
+								value={scalePreset}
+								options={[
+									{ v: 'normal', l: 'Normal' },
+									{ v: 'large', l: 'Large' },
+									{ v: 'huge', l: 'Huge' }
+								]}
+								onchange={(v) => {
+									for (const key of SCALES) prefs.set(key, PRESETS[v]);
+								}}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								One tap sets every area, then fine-tune each below. Text, padding and icons grow
+								together, so a bigger button never leaves a small word in a big box. This page stays
+								the same size, so you can always get back.
+							</p>
+
+							<ScaleSlider
+								label="Answer buttons"
+								hint="The options, ticks and Submit when an agent asks you something."
+								value={prefs.value.scaleAnswers}
+								onlive={(v) => live('--s-answers', v)}
+								onchange={(v) => prefs.set('scaleAnswers', v)}
+							>
+								{#snippet preview(scale)}
+									<div style="zoom: {scale}" class="flex flex-wrap gap-1.5">
+										<span
+											class="flex items-center gap-2 rounded-[7px] bg-ink px-3.5 py-2 text-[12.5px] text-card"
+											>✓ 1. Fix the tests</span
+										>
+										<span
+											class="flex items-center gap-2 rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
+											>2. Update the docs</span
+										>
+										<span
+											class="flex items-center gap-2 rounded-[7px] bg-chip px-3.5 py-2 text-[12.5px] text-ink"
+											>3. Ship it</span
+										>
+									</div>
+								{/snippet}
+							</ScaleSlider>
+
+							<ScaleSlider
+								label="Prompt input"
+								hint="The box you type in, with its keyboard, attach, mic and send buttons."
+								value={prefs.value.scaleComposer}
+								onlive={(v) => live('--s-composer', v)}
+								onchange={(v) => prefs.set('scaleComposer', v)}
+							>
+								{#snippet preview(scale)}
+									<!-- The real composer's own classes, so it wraps exactly when the real one does. -->
+									<div style="zoom: {scale}" class="tap-wrap">
+										<div
+											class="tap-composer flex items-end gap-1.5 rounded-xl border border-edge bg-card p-2"
+										>
+											<span class="flex h-[34px] w-[34px] items-center justify-center text-muted"
+												><Icon name="keyboard" size={19} /></span
+											>
+											<span class="flex h-[34px] w-[34px] items-center justify-center text-muted"
+												><Icon name="paperclip" size={19} /></span
+											>
+											<textarea
+												readonly
+												rows="1"
+												tabindex="-1"
+												placeholder="Type a reply…"
+												class="[field-sizing:content] resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+											></textarea>
+											<span class="flex h-[34px] w-[34px] items-center justify-center text-muted"
+												><Icon name="mic" size={19} /></span
+											>
+											<span
+												class="tap-send flex h-[34px] w-[34px] items-center justify-center rounded-lg bg-working text-white"
+												><Icon name="arrow-up" size={19} /></span
+											>
+										</div>
+									</div>
+								{/snippet}
+							</ScaleSlider>
+
+							<ScaleSlider
+								label="Top header"
+								hint="The bar at the top of every screen, and the chips on a conversation."
+								value={prefs.value.scaleHeader}
+								onlive={(v) => live('--s-header', v)}
+								onchange={(v) => prefs.set('scaleHeader', v)}
+							>
+								{#snippet preview(scale)}
+									<div style="zoom: {scale}" class="flex items-center gap-2">
+										<span class="flex h-9 w-8 items-center justify-center text-[20px] text-muted"
+											>←</span
+										>
+										<span
+											class="flex h-9 w-10 items-center justify-center text-[26px] leading-none text-muted"
+											>☰</span
+										>
+										<span class="min-w-0 flex-1 truncate text-[15px] font-medium">bordr</span>
+										<span
+											class="flex h-9 shrink-0 items-center rounded-full border border-edge px-3 text-[12px] text-muted"
+											>Tools 8</span
+										>
+										<span class="flex h-9 w-9 items-center justify-center text-faint"
+											><Icon name="bell" size={18} /></span
+										>
+									</div>
+								{/snippet}
+							</ScaleSlider>
+
+							<ScaleSlider
+								label="Menu and side panel"
+								hint="The hamburger menu and the spaces and agents lists."
+								value={prefs.value.scaleMenu}
+								onlive={(v) => live('--s-menu', v)}
+								onchange={(v) => prefs.set('scaleMenu', v)}
+							>
+								{#snippet preview(scale)}
+									<div style="zoom: {scale}">
+										<p class="px-2 pb-0.5 text-[11px] font-medium text-status-working">
+											Working <span class="font-mono text-[10px] text-faint">2</span>
+										</p>
+										{#each [['bordr', 'working'], ['ccd-platform', 'idle']] as [name, status] (name)}
+											<div class="flex items-center gap-2 px-2 py-1">
+												<span
+													class="flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold text-white"
+													style="background: hsl({spaceHue(name)} 45% 38%)"
+													>{spaceInitial(name)}</span
+												>
+												<span class="min-w-0 flex-1 truncate text-[12.5px]">{name}</span>
+												<StatusMark {status} />
+											</div>
+										{/each}
+									</div>
+								{/snippet}
+							</ScaleSlider>
+
+							<ScaleSlider
+								label="Other buttons"
+								hint="New, the group chips, the bell and the tabs along the bottom."
+								value={prefs.value.scaleOther}
+								onlive={(v) => live('--s-other', v)}
+								onchange={(v) => prefs.set('scaleOther', v)}
+							>
+								{#snippet preview(scale)}
+									<div style="zoom: {scale}" class="flex flex-wrap items-center gap-2">
+										<span
+											class="flex h-9 items-center gap-1.5 rounded-full bg-ink px-3 text-[13px] font-medium text-card"
+											><Icon name="plus" size={16} /> New</span
+										>
+										<span class="flex gap-0.5 rounded-lg bg-chip p-[3px]">
+											<span class="min-h-9 rounded-md bg-card px-2 text-[11.5px] leading-9"
+												>Status</span
+											>
+											<span class="min-h-9 px-2 text-[11.5px] leading-9 text-muted">Harness</span>
+										</span>
+										<span class="flex h-9 w-9 items-center justify-center text-faint"
+											><Icon name="bell" size={18} /></span
+										>
+									</div>
+								{/snippet}
+							</ScaleSlider>
 						</div>
 					</SettingsSection>
 				{/if}
@@ -1372,6 +1581,48 @@
 						<div
 							class="divide-y divide-black/[.06] overflow-hidden rounded-xl border border-hairline bg-card dark:divide-white/[.06]"
 						>
+							<SettingRow
+								label="Side panel shows"
+								value={prefs.value.treeShow}
+								options={[
+									{ v: 'both' as TreeShow, l: 'Both' },
+									{ v: 'spaces' as TreeShow, l: 'Spaces' },
+									{ v: 'agents' as TreeShow, l: 'Agents' }
+								]}
+								onchange={(v) => prefs.set('treeShow', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Hide the list you do not use and the other gets the whole panel.
+							</p>
+							<SettingRow
+								label="Side panel rows"
+								value={prefs.value.treeDetail}
+								options={[
+									{ v: 'normal' as TreeDetail, l: 'Normal' },
+									{ v: 'compact' as TreeDetail, l: 'Compact' }
+								]}
+								onchange={(v) => prefs.set('treeDetail', v)}
+							/>
+							<p class="px-3.5 pb-2 text-[12px] text-muted">
+								Compact is one line an agent, as Herdr draws it. Normal adds a line saying what the
+								agent is doing.
+							</p>
+							<SettingRow
+								label="Agents an agent started"
+								value={prefs.value.treeKids}
+								options={[
+									{ v: 'nested' as TreeKids, l: 'Under it' },
+									{ v: 'flat' as TreeKids, l: 'Mixed in' },
+									{ v: 'hidden' as TreeKids, l: 'Hidden' }
+								]}
+								onchange={(v) => prefs.set('treeKids', v)}
+							/>
+							<ToggleRow
+								label="Show shells they started"
+								hint="The plain terminals an agent opened, like a CI watcher, under it. Only when agents are shown under it."
+								checked={prefs.value.showShells}
+								onchange={(v) => prefs.set('showShells', v)}
+							/>
 							<ToggleRow
 								label="Split panes"
 								hint="Draw a tab as the split herdr actually has, with the pane you are in holding its transcript and composer. Desktop widths only."
@@ -1396,6 +1647,12 @@
 								How an agent's state shows in the side list. Symbol adds a shape to the colour, so
 								the list still sorts itself without relying on telling red from green.
 							</p>
+							<ToggleRow
+								label="Herdr look"
+								hint="Look like the Herdr app: its section names and order (Needs you, Done, Working, Idle), its status colours, a spinning ring for working, and a coloured letter for each space."
+								checked={prefs.value.herdrLook}
+								onchange={(v) => prefs.set('herdrLook', v)}
+							/>
 							<SettingRow
 								label="Pane view"
 								value={prefs.value.paneView}

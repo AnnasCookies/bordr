@@ -47,7 +47,7 @@
 	anyone who has not, and for a screen reader.
 -->
 <nav
-	class="sticky bottom-0 z-20 grid grid-cols-4 border-t border-hairline bg-card pt-2.5 [@media(max-height:430px)]:pt-1.5"
+	class="zm-other sticky bottom-0 z-20 grid grid-cols-4 border-t border-hairline bg-card pt-2.5 [@media(max-height:430px)]:pt-1.5"
 	style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom))"
 >
 	{#each TABS as tab (tab.href)}

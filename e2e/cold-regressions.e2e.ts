@@ -64,6 +64,8 @@ async function fixture(
 		conditionalDetails: false,
 		detail304s: 0,
 		readStatus: 200,
+		/** Whether the pane asks for a password, in both the terminal read and the detail. */
+		readSecret: false,
 		reads: [] as Array<{ paneId: string; seq: number; scope: string }>,
 		operations: [] as string[],
 		agentData: fleet,
@@ -220,7 +222,8 @@ async function fixture(
 			return respond({ ok: true, command: state.command });
 		}
 		if (path.endsWith('/watch')) return respond({ watched: false });
-		if (path.endsWith('/read')) return respond({ text: 'fixture terminal\nline two' });
+		if (path.endsWith('/read'))
+			return respond({ text: 'fixture terminal\nline two', secret: state.readSecret });
 		if (/\/api\/agents\/[^/]+$/.test(path)) {
 			state.details++;
 			const paneId = path.split('/').at(-1)!;
@@ -283,6 +286,7 @@ async function fixture(
 					activity: null,
 					menu: null,
 					suggestion: '',
+					secret: state.readSecret,
 					picker: state.picker
 						? {
 								question: state.question,
@@ -336,7 +340,7 @@ test('settings stay balanced on desktop and finger-sized on phones', async ({ pa
 	expect(Math.abs(leftGap - rightGap)).toBeLessThan(16);
 
 	await page.setViewportSize({ width: 320, height: 568 });
-	await expect(page.locator('main details[data-section]')).toHaveCount(8);
+	await expect(page.locator('main details[data-section]')).toHaveCount(9);
 	const header = page.locator('details[data-section="header"]');
 	await expect
 		.poll(async () => (await header.locator('summary').boundingBox())?.height ?? 0)
@@ -1053,6 +1057,97 @@ test('terminal serializes empty Enter behind typing and cancels old-pane continu
 	await expect
 		.poll(() => page.evaluate(() => localStorage.getItem('bordr-draft:a')))
 		.toContain('queued old draft');
+});
+
+test('terminal password prompt masks the input and never saves it to the draft', async ({
+	page
+}) => {
+	const state = await fixture(page, { paneView: 'terminal' });
+	state.picker = false;
+	state.readSecret = true;
+	await openPane(page);
+	// A password field is what makes a phone keyboard stop suggesting and learning.
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await secret.fill('hunter2');
+	await page.waitForTimeout(700); // past the draft store's save delay
+	expect(await page.evaluate(() => localStorage.getItem('bordr-draft:a') ?? '')).not.toContain(
+		'hunter2'
+	);
+	await secret.press('Enter');
+	await expect.poll(() => state.typeCalls.map((c) => c.text)).toContain('hunter2');
+	await expect(secret).toHaveValue('');
+
+	// A refused password is dropped, not put back where the draft is saved.
+	state.typeStatus = 409;
+	await secret.fill('wrong-one');
+	await secret.press('Enter');
+	await expect.poll(() => state.typeCalls.length).toBe(2);
+	await page.waitForTimeout(700);
+	await expect(secret).toHaveValue('');
+	expect(await page.evaluate(() => localStorage.getItem('bordr-draft:a') ?? '')).not.toContain(
+		'wrong-one'
+	);
+
+	// Prompt gone: back to a normal field.
+	state.readSecret = false;
+	await expect(page.getByRole('textbox', { name: 'Send to this pane' })).toHaveAttribute(
+		'type',
+		'text'
+	);
+});
+
+test('terminal lock button hides the input by hand', async ({ page }) => {
+	const state = await fixture(page, { paneView: 'terminal' });
+	state.picker = false;
+	await openPane(page);
+	const input = page.getByRole('textbox', { name: 'Send to this pane' });
+	await input.fill('kept draft');
+	await page.getByRole('button', { name: 'Hide input' }).click();
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await expect(secret).toHaveValue('');
+	await page.getByRole('button', { name: 'Hide input' }).click();
+	await expect(input).toHaveValue('kept draft');
+});
+
+test('composer password prompt types the secret as keys and never saves or echoes it', async ({
+	page
+}) => {
+	const state = await fixture(page);
+	state.picker = false;
+	state.readSecret = true;
+	await openPane(page);
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await secret.fill('hunter2');
+	await page.waitForTimeout(700); // past the draft store's save delay
+	expect(await page.evaluate(() => localStorage.getItem('bordr-draft:a') ?? '')).not.toContain(
+		'hunter2'
+	);
+	await secret.press('Enter');
+	await expect.poll(() => state.typeCalls.map((c) => c.text)).toContain('hunter2');
+	await expect.poll(() => state.keys).toContainEqual(['enter']);
+	expect(state.promptCalls).toEqual([]);
+	await expect(secret).toHaveValue('');
+	await expect(page.getByText('hunter2')).toHaveCount(0);
+});
+
+test('composer lock button masks it by hand and gives the draft back', async ({ page }) => {
+	const state = await fixture(page);
+	state.picker = false;
+	await openPane(page);
+	const box = page.getByRole('textbox', { name: 'Message' });
+	await box.fill('kept draft');
+	await page.getByRole('button', { name: 'Hide input' }).click();
+	const secret = page.getByLabel('Password for this pane');
+	await expect(secret).toHaveAttribute('type', 'password');
+	await expect(secret).toHaveValue('');
+	await page.getByRole('button', { name: 'Show input' }).click();
+	await expect(box).toHaveValue('kept draft');
+	// Five buttons in the row still leave room to type on the narrowest phone.
+	await page.setViewportSize({ width: 320, height: 640 });
+	expect((await box.boundingBox())!.width).toBeGreaterThanOrEqual(80);
 });
 
 test('terminal failed flush restores the original draft and never sends its key', async ({
