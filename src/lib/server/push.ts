@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import webpush, { WebPushError, type PushSubscription } from 'web-push';
-import { getManager, listAgents, readVisible } from './herdr';
+import { getManager, listAgents, listAllAgents, readVisible } from './herdr';
 import { enrichAgents } from './enrich';
 import { parsePicker, type Picker } from './picker';
 import { offerable } from '#lib/notify.js';
@@ -185,7 +185,7 @@ const PANE_LIFECYCLE = new Set([
 ]);
 
 async function notifyDone(paneId: string): Promise<void> {
-	const agents = await listAgents().catch(() => []);
+	const agents = await listAllAgents().catch(() => []);
 	const agent = agents.find((a) => a.paneId === paneId);
 	await sendToAll(
 		{
@@ -201,7 +201,7 @@ async function notifyBlocked(paneId: string): Promise<void> {
 	// Give the picker a beat to finish painting, then lift the actual
 	// question into the notification body.
 	await new Promise((r) => setTimeout(r, 900));
-	const agents = await listAgents().catch(() => []);
+	const agents = await listAllAgents().catch(() => []);
 	const agent = agents.find((a) => a.paneId === paneId);
 	let picker: Picker | null = null;
 	const scope = agent?.readScope ?? '';
@@ -286,7 +286,7 @@ export async function startPushWatcher(): Promise<void> {
 			const reconcile = setInterval(() => {
 				// Enriched, so a pi question (herdr: working, screen: dialog)
 				// notifies from here even when no phone has the list open.
-				void listAgents({})
+				void listAllAgents({})
 					.then(enrichAgents)
 					.then((agents) => {
 						for (const a of agents) observeStatus(a.paneId, a.status);
@@ -300,7 +300,7 @@ export async function startPushWatcher(): Promise<void> {
 		}
 
 		// Catch anything that blocked while we were away, once listeners exist.
-		const agents = await listAgents({})
+		const agents = await listAllAgents({})
 			.then(enrichAgents)
 			.catch(() => []);
 		for (const a of agents) observeStatus(a.paneId, a.status);

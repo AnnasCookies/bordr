@@ -63,6 +63,12 @@
 					title="The terminal is looking at this pane">on screen</span
 				>
 			{/if}
+			{#if agent.machine}
+				<span
+					class="shrink-0 rounded bg-chip px-1 font-mono text-[9.5px] text-muted"
+					title="Runs on {agent.machine}">{agent.machine}</span
+				>
+			{/if}
 			<span class="shrink-0 font-mono text-[10.5px] {STATUS_INK[agent.status] ?? 'text-faint'}">
 				{agent.status}
 			</span>

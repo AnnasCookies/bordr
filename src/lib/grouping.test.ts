@@ -143,13 +143,26 @@ describe('sortAgents', () => {
 describe('partitionAgents', () => {
 	/** The whole point of the needs-you section: it must not double-render. */
 	it('pins blocked agents and removes them from every group', () => {
-		for (const mode of ['workspace', 'status', 'harness', 'none'] as const) {
+		for (const mode of ['workspace', 'machine', 'status', 'harness', 'none'] as const) {
 			const { blocked, groups } = partitionAgents(FLEET, mode, 'status-title');
 			expect(blocked.map((a) => a.paneId)).toEqual(['w1:p2']);
 			const inGroups = groups.flatMap((g) => g.agents.map((a) => a.paneId));
 			expect(inGroups).not.toContain('w1:p2');
 			expect(new Set(inGroups).size).toBe(inGroups.length);
 		}
+	});
+
+	it('groups by machine with this computer first, whatever order agents arrive in', () => {
+		const { groups } = partitionAgents(
+			[
+				agent({ paneId: 'pc~w1:p1', machine: 'pc' }),
+				agent({ paneId: 'w1:p1' }),
+				agent({ paneId: 'pc~w2:p1', machine: 'pc' })
+			],
+			'machine',
+			'status-title'
+		);
+		expect(groups.map((g) => g.left)).toEqual(['This computer · 1', 'pc · 2']);
 	});
 
 	it('groups by workspace in first-seen order, with the cwd on the right', () => {

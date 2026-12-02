@@ -9,8 +9,8 @@ import { HerdrClient, HerdrRequestError } from './client';
 import { CORE_GENERATION, judgeCompatibility, type Compatibility } from './compat';
 import { CoreClient } from './core';
 import { SubscriptionManager } from './subscriptions';
-import { ensureConnection } from './connections';
-import { setCoreMachines } from './machines';
+import { activeConnections, connectionKey, ensureConnection } from './connections';
+import { setCoreMachines, type Machine } from './machines';
 import { formatPane, parsePane } from './address';
 import { promptWithPaneFallback } from './prompt-retry';
 import { parsePicker } from '../picker';
@@ -335,6 +335,95 @@ export async function listAgents(read = readState()): Promise<AgentSummary[]> {
 		tabLabels()
 	]);
 	return sortAgents(result.agents.map((a) => toSummary(a, labels, tabs, read)));
+}
+
+/**
+ * One machine's agents, addressed as that machine's panes and stamped with
+ * the scope they came from, the same way `rawAgent` does for one pane.
+ */
+export async function remoteAgentSnapshot(
+	client: HerdrClient,
+	machine: Machine
+): Promise<RemoteSnapshot> {
+	const [result, labels, tabs] = await Promise.all([
+		client.request<{ agents: Record<string, unknown>[] }>('agent.list'),
+		workspaceLabels(client),
+		tabLabels(client)
+	]);
+	return {
+		at: Date.now(),
+		label: machine.label,
+		labels,
+		tabs,
+		agents: result.agents.map((a) => ({
+			...a,
+			pane_id: formatPane(machine.id, String(a.pane_id ?? '')),
+			bordr_read_scope: client.sourceScope
+		}))
+	};
+}
+
+interface RemoteSnapshot {
+	at: number;
+	label: string;
+	agents: Record<string, unknown>[];
+	labels: Map<string, string>;
+	tabs: Map<string, string>;
+}
+
+/**
+ * Other machines' agents, last known good, refreshed in the background.
+ *
+ * Same rule as the tree: the list never waits on ssh, because a machine that
+ * is down costs a connect timeout, and the list is on a three-second beat.
+ */
+const remoteAgents = new Map<string, RemoteSnapshot>();
+const remoteRefreshing = new Set<string>();
+const REMOTE_REFRESH_MS = 3000;
+
+function refreshRemoteAgents(): void {
+	void (async () => {
+		let connections: Awaited<ReturnType<typeof activeConnections>>;
+		try {
+			connections = await activeConnections();
+		} catch {
+			return;
+		}
+		const live = new Set(connections.map((c) => connectionKey(c.machine)));
+		// A machine that has gone (or been switched off) stops being listed.
+		for (const key of [...remoteAgents.keys()]) if (!live.has(key)) remoteAgents.delete(key);
+		await Promise.all(
+			connections.map(async (c) => {
+				const key = connectionKey(c.machine);
+				const entry = remoteAgents.get(key);
+				if ((entry && Date.now() - entry.at < REMOTE_REFRESH_MS) || remoteRefreshing.has(key))
+					return;
+				remoteRefreshing.add(key);
+				try {
+					remoteAgents.set(key, await remoteAgentSnapshot(c.client, c.machine));
+				} catch (e) {
+					// Its last good list stands until the machine is gone.
+					console.error(`bordr: machine ${c.machine.label} agents failed —`, String(e));
+				} finally {
+					remoteRefreshing.delete(key);
+				}
+			})
+		);
+	})();
+}
+
+/**
+ * This host's agents plus every connected machine's, for the list, the
+ * stream and notifications. `listAgents` stays local-only: the subscription
+ * manager and restart counting talk to this host's herdr alone.
+ */
+export async function listAllAgents(read = readState()): Promise<AgentSummary[]> {
+	const local = await listAgents(read);
+	refreshRemoteAgents();
+	const remote = [...remoteAgents.values()].flatMap((m) =>
+		m.agents.map((a) => ({ ...toSummary(a, m.labels, m.tabs, read), machine: m.label }))
+	);
+	return remote.length ? sortAgents([...local, ...remote]) : local;
 }
 
 /**

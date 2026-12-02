@@ -1146,6 +1146,7 @@
 								value={prefs.value.groupBy}
 								options={[
 									{ v: 'workspace' as GroupBy, l: 'Workspace' },
+									{ v: 'machine' as GroupBy, l: 'Machine' },
 									{ v: 'status' as GroupBy, l: 'Status' },
 									{ v: 'harness' as GroupBy, l: 'Harness' },
 									{ v: 'none' as GroupBy, l: 'None' }

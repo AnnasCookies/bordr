@@ -20,6 +20,8 @@ export interface AgentSummary {
 	seq: number;
 	/** Target/session that supplied a remote snapshot, used to bind read acknowledgements. */
 	readScope?: string;
+	/** The machine this agent runs on, by its label; absent for this host. */
+	machine?: string;
 	workspaceId: string;
 	workspaceLabel: string;
 	tabId: string;
