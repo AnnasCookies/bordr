@@ -166,6 +166,12 @@ export interface Prefs {
 	 * screen.
 	 */
 	listFilter: ListFilter | null;
+	/**
+	 * The one machine the list is narrowed to, by its label: empty for this
+	 * computer, null for every machine. Persisted for the same reason as
+	 * `listFilter`, which it combines with.
+	 */
+	machineFilter: string | null;
 	sort: SortBy;
 	/**
 	 * What the phone's back gesture does, on every screen but the agents list.
@@ -367,6 +373,7 @@ export const DEFAULTS: Prefs = {
 	v: 2,
 	groupBy: 'workspace',
 	listFilter: null,
+	machineFilter: null,
 	sort: 'status-title',
 	backTo: 'home',
 	showGrouping: true,
@@ -542,6 +549,11 @@ export function normalisePrefs(raw: unknown): Prefs {
 		listFilter: FILTERS.includes(stored.listFilter as ListFilter)
 			? (stored.listFilter as ListFilter)
 			: null,
+		// Any label herdr could give a machine; null, never a guess, for anything else.
+		machineFilter:
+			typeof stored.machineFilter === 'string' && stored.machineFilter.length <= 128
+				? stored.machineFilter
+				: null,
 		sort: pick(stored.sort, SORTS, DEFAULTS.sort),
 		backTo: pick(stored.backTo, BACKS, DEFAULTS.backTo),
 		showGrouping: bool(stored.showGrouping, DEFAULTS.showGrouping),

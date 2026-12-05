@@ -1338,7 +1338,8 @@
 			prefs.value.groupBy,
 			prefs.value.sort,
 			prefs.value.listFilter,
-			prefs.value.herdrLook ? 'herdr' : 'bordr'
+			prefs.value.herdrLook ? 'herdr' : 'bordr',
+			prefs.value.machineFilter
 		)
 	);
 	const position = $derived(order.indexOf(detail.paneId));
