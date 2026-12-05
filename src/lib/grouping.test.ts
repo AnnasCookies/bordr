@@ -8,6 +8,14 @@ import {
 	holdsAnswer,
 	isDirty,
 	nestWorktrees,
+	nestAgents,
+	shownCount,
+	trimFamily,
+	unfolded,
+	familyStatus,
+	sectionLabel,
+	spaceHue,
+	spaceInitial,
 	partitionAgents,
 	pickerKey,
 	rollupCounts,
@@ -105,6 +113,15 @@ describe('sortAgents', () => {
 		]);
 	});
 
+	it('puts finished work before running work in the Herdr look', () => {
+		expect(sortAgents(FLEET, 'status-title', 'herdr').map((a) => a.title)).toEqual([
+			'alpha', // blocked
+			'delta', // done
+			'beta', // working
+			'gamma' // idle
+		]);
+	});
+
 	it('orders by title alone when asked', () => {
 		expect(sortAgents(FLEET, 'title').map((a) => a.title)).toEqual([
 			'alpha',
@@ -146,6 +163,24 @@ describe('partitionAgents', () => {
 	it('groups by status in the documented order and omits empty statuses', () => {
 		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
 		expect(groups.map((g) => g.left)).toEqual(['working · 1', 'done · 1', 'idle · 1']);
+	});
+
+	it("groups by status in Herdr's order and names in the Herdr look", () => {
+		const { groups } = partitionAgents(FLEET, 'status', 'status-title', null, 'herdr');
+		expect(groups.map((g) => g.left)).toEqual(['Done · 1', 'Working · 1', 'Idle · 1']);
+		const titles = (ids: string[]) => ids.map((id) => FLEET.find((a) => a.paneId === id)?.title);
+		expect(titles(flatOrder(FLEET, 'status', 'status-title', null, 'herdr'))).toEqual([
+			'alpha',
+			'delta',
+			'beta',
+			'gamma'
+		]);
+		expect(titles(flatOrder(FLEET, 'status', 'status-title'))).toEqual([
+			'alpha',
+			'beta',
+			'delta',
+			'gamma'
+		]);
 	});
 
 	it('groups by harness alphabetically', () => {
@@ -432,5 +467,215 @@ describe('nestWorktrees', () => {
 	it('leaves a second workspace on the same checkout flat', () => {
 		const rows = nestWorktrees([ws('a', 'r'), ws('b', 'r')]);
 		expect(shape(rows)).toEqual(['a', 'b']);
+	});
+});
+
+describe('nestAgents', () => {
+	const pane = (paneId: string, hasAgent: boolean, parentPaneId?: string, status = 'idle') => ({
+		paneId,
+		hasAgent,
+		parentPaneId,
+		status
+	});
+	const shape = (families: ReturnType<typeof nestAgents<ReturnType<typeof pane>>>) =>
+		families.map((f) => f.members.map((m) => `${'  '.repeat(m.depth)}${m.pane.paneId}`));
+	const rank: Record<string, number> = { blocked: 0, done: 1, working: 2, idle: 3 };
+	const urgency = (a: { status: string }, b: { status: string }) => rank[a.status] - rank[b.status];
+
+	it('leaves panes with no parent link flat and in order, as the TUI backend sends them', () => {
+		const families = nestAgents([pane('a', true), pane('b', true), pane('sh', false)]);
+		expect(shape(families)).toEqual([['a'], ['b']]);
+	});
+
+	it('nests children under their agent, shells included, and drops a loose shell', () => {
+		const families = nestAgents([
+			pane('p', true),
+			pane('k1', true, 'p'),
+			pane('ci', false, 'p'),
+			pane('loose', false)
+		]);
+		expect(shape(families)).toEqual([['p', '  k1', '  ci']]);
+		expect(families[0].members.map((m) => [m.last, m.kids])).toEqual([
+			[true, 2],
+			[false, 0],
+			[true, 0]
+		]);
+	});
+
+	it('shows an agent whose parent is a loose shell, at the top', () => {
+		expect(shape(nestAgents([pane('sh', false), pane('a', true, 'sh')]))).toEqual([['a']]);
+	});
+
+	it('sorts a family by its most urgent member and keeps the children underneath', () => {
+		const families = nestAgents(
+			[
+				pane('idle1', true, undefined, 'idle'),
+				pane('p', true, undefined, 'idle'),
+				pane('kid', true, 'p', 'blocked'),
+				pane('work', true, undefined, 'working')
+			],
+			urgency
+		);
+		expect(shape(families)).toEqual([['p', '  kid'], ['work'], ['idle1']]);
+		expect(families[0].urgent.paneId).toBe('kid');
+	});
+
+	it('survives a parent link that loops, and a pane that is its own parent', () => {
+		const families = nestAgents([pane('a', true, 'b'), pane('b', true, 'a'), pane('c', true, 'c')]);
+		expect(families.flatMap((f) => f.members.map((m) => m.pane.paneId)).sort()).toEqual([
+			'a',
+			'b',
+			'c'
+		]);
+	});
+});
+
+describe('space avatars', () => {
+	it('gives the same colour every time and a letter from the name', () => {
+		expect(spaceHue('ccd-platform')).toBe(spaceHue('ccd-platform'));
+		expect(spaceHue('a')).toBeGreaterThanOrEqual(0);
+		expect(spaceHue('a')).toBeLessThan(360);
+		expect(spaceInitial('ccd-platform')).toBe('C');
+		expect(spaceInitial('~')).toBe('·');
+		expect(spaceInitial('_9lives')).toBe('9');
+	});
+});
+
+describe("Herdr's order and names", () => {
+	it('breaks a tie on rank by how recently the status changed, then by seq', () => {
+		const rows = [
+			{ id: 'old', status: 'working', seq: 9, since: 100 },
+			{ id: 'new', status: 'working', seq: 1, since: 200 },
+			{ id: 'unknown-since', status: 'working', seq: 5 }
+		];
+		expect(rows.sort(compareAgentPriority).map((r) => r.id)).toEqual([
+			'new',
+			'old',
+			'unknown-since'
+		]);
+	});
+
+	it('names the sections the way Herdr does in the Herdr look, and plainly otherwise', () => {
+		const statuses = ['blocked', 'done', 'working', 'idle', 'unknown'];
+		expect(statuses.map((s) => sectionLabel(s, 'herdr'))).toEqual([
+			'Needs you',
+			'Done',
+			'Working',
+			'Idle',
+			'Other'
+		]);
+		expect(statuses.map((s) => sectionLabel(s))).toEqual([
+			'needs you',
+			'done',
+			'working',
+			'idle',
+			'unknown'
+		]);
+	});
+
+	it('never calls a sub-agent done', () => {
+		expect(familyStatus({ status: 'done', parentPaneId: 'p' })).toBe('idle');
+		expect(familyStatus({ status: 'done' })).toBe('done');
+		expect(familyStatus({ status: 'working', parentPaneId: 'p' })).toBe('working');
+	});
+});
+
+describe('partitionAgents with sub-agents', () => {
+	const fleet = [
+		agent({ paneId: 'p', title: 'parent', status: 'idle', seq: 1 }),
+		agent({ paneId: 'k1', title: 'kid-working', status: 'working', seq: 2, parentPaneId: 'p' }),
+		agent({ paneId: 'k2', title: 'kid-done', status: 'done', seq: 3, parentPaneId: 'p' }),
+		agent({ paneId: 'solo', title: 'solo', status: 'idle', seq: 4 })
+	];
+
+	it('puts a family in the group of its most urgent member, kids underneath, listed once', () => {
+		const { groups } = partitionAgents(fleet, 'status', 'status-title');
+		expect(groups.map((g) => g.left)).toEqual(['working · 1', 'idle · 1']);
+		expect(groups[0].agents.map((a) => a.paneId)).toEqual(['p']);
+		expect(groups[0].kids?.p.map((k) => [k.agent.paneId, k.depth])).toEqual([
+			['k1', 1],
+			['k2', 1]
+		]);
+		const everywhere = groups.flatMap((g) => g.agents.map((a) => a.paneId));
+		expect(everywhere).toEqual(['p', 'solo']);
+	});
+
+	it('swipes through the kids straight after their parent', () => {
+		expect(flatOrder(fleet, 'status', 'status-title')).toEqual(['p', 'k1', 'k2', 'solo']);
+	});
+
+	it('leaves agents with no parent link exactly as before', () => {
+		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
+		expect(groups.every((g) => g.kids === undefined)).toBe(true);
+	});
+
+	it('counts the kids under a parent as shown, so a filter does not call them hidden', () => {
+		expect(shownCount(partitionAgents(fleet, 'status', 'status-title'))).toBe(fleet.length);
+		const working = [
+			agent({ paneId: 'p', status: 'working', seq: 1 }),
+			agent({ paneId: 'k', status: 'working', seq: 2, parentPaneId: 'p' })
+		];
+		expect(shownCount(partitionAgents(working, 'status', 'status-title', 'working'))).toBe(2);
+	});
+});
+
+describe('trimFamily', () => {
+	const pane = (paneId: string, hasAgent: boolean, parentPaneId?: string) => ({
+		paneId,
+		hasAgent,
+		parentPaneId
+	});
+	const family = nestAgents([
+		pane('p', true),
+		pane('a1', true, 'p'),
+		pane('sh', false, 'p'),
+		pane('a2', true, 'p')
+	])[0].members;
+
+	it('drops what you ask and redoes the marks, so the tree line still ends on the last row', () => {
+		const trimmed = trimFamily(family, (m) => m.pane.hasAgent !== false);
+		expect(trimmed.map((m) => m.pane.paneId)).toEqual(['p', 'a1', 'a2']);
+		expect(trimmed.map((m) => m.last)).toEqual([true, false, true]);
+		expect(trimmed[0].kids).toBe(2);
+	});
+
+	it('keeps the root even if told to drop everything, with no kids', () => {
+		const trimmed = trimFamily(family, () => false);
+		expect(trimmed.map((m) => m.pane.paneId)).toEqual(['p']);
+		expect(trimmed[0].kids).toBe(0);
+	});
+
+	it('moves what sat under a dropped shell up to its parent, so the root can fold it', () => {
+		const deep = nestAgents([pane('p', true), pane('sh', false, 'p'), pane('a', true, 'sh')])[0]
+			.members;
+		const trimmed = trimFamily(deep, (m) => m.pane.hasAgent !== false);
+		expect(trimmed.map((m) => [m.pane.paneId, m.depth])).toEqual([
+			['p', 0],
+			['a', 1]
+		]);
+		expect(trimmed[0].kids).toBe(1);
+	});
+});
+
+describe('unfolded', () => {
+	const pane = (paneId: string, parentPaneId?: string) => ({
+		paneId,
+		hasAgent: true,
+		parentPaneId
+	});
+	// root -> sub -> shell, and a second child of root
+	const members = nestAgents([
+		pane('root'),
+		pane('sub', 'root'),
+		pane('sh', 'sub'),
+		pane('b', 'root')
+	])[0].members;
+	const ids = (folded: string[]) => unfolded(members, new Set(folded)).map((m) => m.pane.paneId);
+
+	it('hides only what is under the member folded, at any depth', () => {
+		expect(ids([])).toEqual(['root', 'sub', 'sh', 'b']);
+		expect(ids(['sub'])).toEqual(['root', 'sub', 'b']);
+		expect(ids(['root'])).toEqual(['root']);
+		expect(ids(['root', 'sub'])).toEqual(['root']);
 	});
 });
