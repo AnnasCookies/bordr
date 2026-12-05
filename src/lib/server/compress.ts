@@ -31,6 +31,9 @@ export function shouldCompress(request: Request, response: Response): boolean {
 	if (response.headers.has('content-encoding')) return false;
 	const type = response.headers.get('content-type') ?? '';
 	if (!COMPRESSIBLE.test(type)) return false;
+	// Most routes build `new Response(string)` with no length, and knowing it would
+	// mean buffering the body: an unknown length is compressed, and a few bytes
+	// wasted on a tiny reply is the cost.
 	const length = response.headers.get('content-length');
 	if (length !== null && Number(length) < MIN_BYTES) return false;
 	return acceptsGzip(request.headers.get('accept-encoding'));

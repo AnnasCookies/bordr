@@ -65,8 +65,15 @@ export const panesStore = {
 	get value(): PanesBody | null {
 		return body;
 	},
-	/** Ask again now, for something that just changed the tree (a pane closed). */
-	refresh: load,
+	/**
+	 * Ask again now, for something that just changed the tree (a pane closed).
+	 * A poll already in flight may have started before the change, so wait it
+	 * out and ask fresh rather than joining it.
+	 */
+	async refresh() {
+		await inFlight;
+		return load();
+	},
 	start() {
 		holders += 1;
 		clearTimeout(closing);

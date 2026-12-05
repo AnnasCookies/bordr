@@ -98,6 +98,24 @@ describe('redactSecrets', () => {
 		expect(out).toContain('MY_SERVICE_API_KEY=[REDACTED]');
 		expect(out).not.toContain(SECRET);
 	});
+
+	it('redacts a key longer than 64 characters either side of the keyword', () => {
+		const long = 'A'.repeat(80);
+		for (const line of [
+			`${long}_API_KEY=${SECRET}`,
+			`export ${long}_TOKEN=${SECRET}`,
+			`API_KEY_${long}=${SECRET}`,
+			`"${long}_SECRET_${long}": "${SECRET}"`
+		]) {
+			expect(redactSecrets(line)).not.toContain(SECRET);
+		}
+	});
+
+	it('stays fast on a long run of backslashes', () => {
+		const started = performance.now();
+		redactSecrets('\\'.repeat(100_000));
+		expect(performance.now() - started).toBeLessThan(500);
+	});
 });
 
 describe('withSecretRedaction', () => {
