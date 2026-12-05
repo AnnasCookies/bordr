@@ -50,7 +50,8 @@
 		{/if}
 	</span>
 	{#if unread}
-		<span class="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full bg-done" aria-label="unread"></span>
+		<span class="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full bg-working" aria-label="unread"
+		></span>
 	{/if}
 	<span class="mt-[4px] flex shrink-0 items-center"><StatusMark status={agent.status} /></span>
 </a>

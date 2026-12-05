@@ -16,10 +16,12 @@
 	import { agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
 	import {
 		shownChecked,
+		drainTicks,
+		tickHolds,
 		tickKey,
-		TICK_HOLD_MS,
 		withoutTick,
 		withTick,
+		type QueuedTick,
 		type PendingTicks
 	} from '#lib/optimistic-ticks.js';
 	import {
@@ -358,7 +360,9 @@
 	 */
 	let pendingTicks = $state<PendingTicks>({});
 	/** Boxes tapped while an earlier tick was still going out, in tap order. */
-	let tickQueue = $state<number[]>([]);
+	let tickQueue = $state<QueuedTick[]>([]);
+	/** A tick the server never confirms must not leave a guess on screen. */
+	const holds = tickHolds((key) => (pendingTicks = withoutTick(pendingTicks, key)));
 	let stopping = $state(false);
 
 	/**
@@ -2305,15 +2309,16 @@
 			detail.picker.options.find((o) => o.index === index)?.checked !== undefined &&
 			paneId === detail.paneId
 		) {
-			const tick = tickKey(paneId, pickerIdentity(detail.picker), index);
+			const dialog = pickerIdentity(detail.picker);
+			const tick = tickKey(paneId, dialog, index);
 			const chose = detail.picker.options.find((o) => o.index === index);
 			pendingTicks = withTick(
 				pendingTicks,
 				tick,
 				!shownChecked(pendingTicks, tick, chose?.checked === true)
 			);
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
-			tickQueue = [...tickQueue, index];
+			holds.hold(tick);
+			tickQueue = [...tickQueue, { paneId, dialog, index }];
 			return false;
 		}
 		if (
@@ -2359,8 +2364,7 @@
 				tick,
 				!shownChecked(pendingTicks, tick, chose?.checked === true)
 			);
-			// A tick the server never confirms must not leave a guess on screen.
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+			holds.hold(tick);
 		}
 		if (echo !== null) {
 			// Gone at the tap. On a slow link the reply is seconds away and a card
@@ -2405,6 +2409,8 @@
 					if (r.ok) acknowledgePending(paneId, echo, { state: 'queued', deliveredAt: Date.now() });
 					else removeStoredPending(paneId, echo);
 				}
+				// Taps queued on the pane we left must never land on the one we are on now.
+				dropQueuedTicks(drainTicks(tickQueue, paneId, null));
 				return r.ok;
 			}
 			// Never silently pretend: if the screen did not confirm the
@@ -2457,18 +2463,25 @@
 			sendingScope = '';
 		}
 		refreshSoon();
-		const next = ok ? tickQueue[0] : undefined;
-		if (next !== undefined) {
-			tickQueue = tickQueue.slice(1);
-			void answer(next, undefined, false, undefined, true);
-		} else {
-			// A failed tick ends the run: what is left was a guess on top of it.
-			for (const i of tickQueue) {
-				pendingTicks = withoutTick(pendingTicks, tickKey(paneId, dialog, i));
-			}
-			tickQueue = [];
-		}
+		// The send has settled: the lapse runs from now, not from the tap, so a
+		// slow send is not undone while it is still in flight.
+		if (tick && ok) holds.hold(tick);
+		// A failed tick ends the run: what is left was a guess on top of it. Only
+		// a tap made on this pane and this question goes next.
+		const drained = drainTicks(tickQueue, paneId, ok ? pickerIdentity(detail.picker) : null);
+		dropQueuedTicks(drained);
+		for (const q of drained.queue) holds.hold(tickKey(q.paneId, q.dialog, q.index));
+		if (drained.next) void answer(drained.next.index, undefined, false, undefined, true);
 		return ok;
+	}
+
+	function dropQueuedTicks(drained: ReturnType<typeof drainTicks>) {
+		tickQueue = drained.queue;
+		for (const q of drained.dropped) {
+			const key = tickKey(q.paneId, q.dialog, q.index);
+			holds.release(key);
+			pendingTicks = withoutTick(pendingTicks, key);
+		}
 	}
 
 	/** Resolves to whether herdr took the keys; a refusal shows up as `sendError`. */

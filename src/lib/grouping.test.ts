@@ -9,7 +9,9 @@ import {
 	isDirty,
 	nestWorktrees,
 	nestAgents,
+	shownCount,
 	trimFamily,
+	unfolded,
 	familyStatus,
 	sectionLabel,
 	spaceHue,
@@ -606,6 +608,15 @@ describe('partitionAgents with sub-agents', () => {
 		const { groups } = partitionAgents(FLEET, 'status', 'status-title');
 		expect(groups.every((g) => g.kids === undefined)).toBe(true);
 	});
+
+	it('counts the kids under a parent as shown, so a filter does not call them hidden', () => {
+		expect(shownCount(partitionAgents(fleet, 'status', 'status-title'))).toBe(fleet.length);
+		const working = [
+			agent({ paneId: 'p', status: 'working', seq: 1 }),
+			agent({ paneId: 'k', status: 'working', seq: 2, parentPaneId: 'p' })
+		];
+		expect(shownCount(partitionAgents(working, 'status', 'status-title', 'working'))).toBe(2);
+	});
 });
 
 describe('trimFamily', () => {
@@ -632,5 +643,39 @@ describe('trimFamily', () => {
 		const trimmed = trimFamily(family, () => false);
 		expect(trimmed.map((m) => m.pane.paneId)).toEqual(['p']);
 		expect(trimmed[0].kids).toBe(0);
+	});
+
+	it('moves what sat under a dropped shell up to its parent, so the root can fold it', () => {
+		const deep = nestAgents([pane('p', true), pane('sh', false, 'p'), pane('a', true, 'sh')])[0]
+			.members;
+		const trimmed = trimFamily(deep, (m) => m.pane.hasAgent !== false);
+		expect(trimmed.map((m) => [m.pane.paneId, m.depth])).toEqual([
+			['p', 0],
+			['a', 1]
+		]);
+		expect(trimmed[0].kids).toBe(1);
+	});
+});
+
+describe('unfolded', () => {
+	const pane = (paneId: string, parentPaneId?: string) => ({
+		paneId,
+		hasAgent: true,
+		parentPaneId
+	});
+	// root -> sub -> shell, and a second child of root
+	const members = nestAgents([
+		pane('root'),
+		pane('sub', 'root'),
+		pane('sh', 'sub'),
+		pane('b', 'root')
+	])[0].members;
+	const ids = (folded: string[]) => unfolded(members, new Set(folded)).map((m) => m.pane.paneId);
+
+	it('hides only what is under the member folded, at any depth', () => {
+		expect(ids([])).toEqual(['root', 'sub', 'sh', 'b']);
+		expect(ids(['sub'])).toEqual(['root', 'sub', 'b']);
+		expect(ids(['root'])).toEqual(['root']);
+		expect(ids(['root', 'sub'])).toEqual(['root']);
 	});
 });
