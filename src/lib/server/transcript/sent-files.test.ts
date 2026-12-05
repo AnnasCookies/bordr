@@ -117,3 +117,21 @@ describe('withSentFiles', () => {
 		expect(blocks.filter((b) => b.kind === 'image')).toHaveLength(1);
 	});
 });
+
+describe('withSentFiles budget', () => {
+	it('stops inlining once a transcript carries 8 MB of pictures, keeping the newest', () => {
+		// A 1.9 MB "png": under the per-file cap, so five of them pass the 8 MB budget.
+		const dir = mkdtempSync(join(tmpdir(), 'bordr-sent-big-'));
+		const big = join(dir, 'big.png');
+		writeFileSync(big, Buffer.alloc(1_900_000));
+		const messages: Message[] = Array.from({ length: 5 }, () => ({
+			role: 'assistant',
+			text: '',
+			tools: [],
+			blocks: [toolBlock('SendUserFile', [big])]
+		}));
+		const out = withSentFiles({ resolve: async () => null, parse: () => messages }).parse('');
+		const shown = out.map((m) => m.blocks!.some((b) => b.kind === 'image'));
+		expect(shown).toEqual([false, true, true, true, true]);
+	});
+});
