@@ -146,8 +146,8 @@ export function sortAgents(
  * Blocked panes are removed from the groups they would otherwise fall into, so
  * an agent waiting on you appears exactly once however the list is grouped.
  *
- * Blocked panes are also exempt from the badge filter. The filter is
- * persisted, so one left lit from yesterday would otherwise hide an agent
+ * Blocked panes are also exempt from the badge and machine filters. Both are
+ * persisted, so one left on from yesterday would otherwise hide an agent
  * that is waiting on you right now — and the service worker's summary
  * notification opens `/` precisely because blocked agents are pinned to the
  * top of it. A filter narrows the groups; it never hides a question.
@@ -157,16 +157,18 @@ export function partitionAgents(
 	groupBy: GroupBy,
 	sort: SortBy,
 	filter: ListFilter | null = null,
-	look: Look = 'bordr'
+	look: Look = 'bordr',
+	machine: string | null = null
 ): { blocked: AgentSummary[]; groups: AgentGroup[] } {
+	// Narrowed here rather than at the caller, so every reader of the list —
+	// the page, and the conversation's swipe order — sees the same rows.
+	const scoped = inMachineScope(agents, machine);
 	const blocked = sortAgents(
-		agents.filter((a) => a.status === 'blocked'),
+		scoped.filter((a) => a.status === 'blocked'),
 		sort,
 		look
 	);
-	// Narrowed here rather than at the caller, so every reader of the list —
-	// the page, and the conversation's swipe order — sees the same rows.
-	const rest = agents.filter(
+	const rest = scoped.filter(
 		(a) => a.status !== 'blocked' && (filter === null || matchesFilter(a, filter))
 	);
 
@@ -232,18 +234,16 @@ export function partitionAgents(
 	}
 
 	if (groupBy === 'machine') {
-		// This host first, as in the sidebar; then machines in the order seen.
-		const names = [...new Set(['', ...roots.map((a) => a.machine ?? '')])];
-		const groups = names
+		const groups = machinesIn(roots)
 			.map((machine) => {
 				const list = sortAgents(
-					roots.filter((a) => (a.machine ?? '') === machine),
+					roots.filter((a) => machineOf(a) === machine),
 					sort,
 					look
 				);
 				return {
 					key: `machine:${machine}`,
-					left: `${machine || 'This computer'} · ${list.length}`,
+					left: `${machineName(machine)} · ${list.length}`,
 					right: '',
 					agents: list,
 					kids: kidsOf(list)
@@ -314,6 +314,61 @@ export function isDirty(agent: AgentSummary): boolean {
 
 export function matchesFilter(agent: AgentSummary, filter: ListFilter): boolean {
 	return filter === 'dirty' ? isDirty(agent) : agent.status === filter;
+}
+
+/** The machine an agent runs on, by its label; empty for this computer. */
+export function machineOf(agent: AgentSummary): string {
+	return agent.machine ?? '';
+}
+
+/** A machine as the list names it. */
+export function machineName(machine: string): string {
+	return machine || 'This computer';
+}
+
+/**
+ * The machines with agents in a list: this computer first, the rest by name.
+ *
+ * By name, not in the order agents arrive: the server sorts agents by status,
+ * so arrival order reshuffled the machines every time an agent started or
+ * finished, and a row of buttons must hold still under your thumb.
+ */
+export function machinesIn(agents: AgentSummary[]): string[] {
+	return [...new Set(agents.map(machineOf))].sort(
+		(a, b) => Number(a !== '') - Number(b !== '') || a.localeCompare(b, 'en')
+	);
+}
+
+/** Each machine in the list with how many agents it runs, for the machine buttons. */
+export function machineCounts(agents: AgentSummary[]): Array<{ machine: string; n: number }> {
+	return machinesIn(agents).map((machine) => ({
+		machine,
+		n: agents.filter((a) => machineOf(a) === machine).length
+	}));
+}
+
+/**
+ * The machine the list is narrowed to, or null for every machine.
+ *
+ * A chosen machine with no agents in the list counts as no filter. That is
+ * worked out here rather than by clearing the setting: another machine's
+ * agents arrive a refresh after this one's, and a machine that drops off for
+ * a minute comes back. Clearing would lose the choice; applying it anyway
+ * would leave a list that is empty for a reason nothing on screen explains.
+ */
+export function activeMachine(agents: AgentSummary[], chosen: string | null): string | null {
+	if (chosen === null) return null;
+	return agents.some((a) => machineOf(a) === chosen) ? chosen : null;
+}
+
+/**
+ * What the machine filter leaves in view: the chosen machine's agents, and
+ * every blocked agent wherever it runs, because a filter never hides a question.
+ */
+export function inMachineScope(agents: AgentSummary[], chosen: string | null): AgentSummary[] {
+	const only = activeMachine(agents, chosen);
+	if (only === null) return agents;
+	return agents.filter((a) => a.status === 'blocked' || machineOf(a) === only);
 }
 
 /**
@@ -392,9 +447,10 @@ export function flatOrder(
 	groupBy: GroupBy,
 	sort: SortBy,
 	filter: ListFilter | null = null,
-	look: Look = 'bordr'
+	look: Look = 'bordr',
+	machine: string | null = null
 ): string[] {
-	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter, look);
+	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter, look, machine);
 	const below = (g: (typeof groups)[number], a: AgentSummary) =>
 		g.kids?.[a.paneId]?.map((k) => k.agent) ?? [];
 	return [...blocked, ...groups.flatMap((g) => g.agents.flatMap((a) => [a, ...below(g, a)]))].map(

@@ -28,6 +28,14 @@ describe('normalisePrefs', () => {
 		expect(merged.theme).toBe('dark');
 	});
 
+	it('keeps a machine filter, telling this computer apart from every machine', () => {
+		expect(DEFAULTS.machineFilter).toBeNull();
+		expect(normalisePrefs({ machineFilter: 'dellarchy' }).machineFilter).toBe('dellarchy');
+		expect(normalisePrefs({ machineFilter: '' }).machineFilter).toBe('');
+		expect(normalisePrefs({ machineFilter: 3 }).machineFilter).toBeNull();
+		expect(normalisePrefs({ machineFilter: 'x'.repeat(129) }).machineFilter).toBeNull();
+	});
+
 	it('clamps mono size to the range Settings offers', () => {
 		expect(normalisePrefs({ monoSize: 2 }).monoSize).toBe(10);
 		expect(normalisePrefs({ monoSize: 99 }).monoSize).toBe(13);

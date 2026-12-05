@@ -7,9 +7,13 @@
 	import { agentStore } from '#lib/agents.svelte.js';
 	import { prefs, type GroupBy } from '#lib/prefs.svelte.js';
 	import {
+		activeMachine,
 		answerSettled,
 		collapseHome,
 		holdsAnswer,
+		inMachineScope,
+		machineCounts,
+		machineName,
 		partitionAgents,
 		sectionLabel,
 		pickerKey,
@@ -196,12 +200,34 @@
 			prefs.value.groupBy,
 			prefs.value.sort,
 			prefs.value.listFilter,
-			prefs.value.herdrLook ? 'herdr' : 'bordr'
+			prefs.value.herdrLook ? 'herdr' : 'bordr',
+			prefs.value.machineFilter
 		)
 	);
-	/** How many rows the lit badge is hiding, for the strip's clear line. */
+	/** How many agents the lit badge and the machine filter are hiding, for the clear line. */
 	const hidden = $derived(Math.max(0, store.agents.length - shownCount(split)));
-	const rollup = $derived(rollupCounts(store.agents));
+	/** Only with agents on more than one machine is there anything to choose. */
+	const machines = $derived(machineCounts(store.agents));
+	const onMachine = $derived(activeMachine(store.agents, prefs.value.machineFilter));
+	/**
+	 * Counted over what the machine filter leaves in view, so a badge never
+	 * says three and then shows one.
+	 */
+	const rollup = $derived(rollupCounts(inMachineScope(store.agents, prefs.value.machineFilter)));
+	/** What the clear line says the list is narrowed to. */
+	const filteredTo = $derived(
+		[
+			prefs.value.listFilter === 'dirty' ? 'unpushed' : prefs.value.listFilter,
+			onMachine === null ? null : onMachine ? onMachine : 'this computer'
+		]
+			.filter(Boolean)
+			.join(' on ')
+	);
+
+	function showAll() {
+		prefs.set('listFilter', null);
+		prefs.set('machineFilter', null);
+	}
 
 	function unread(agent: AgentSummary): boolean {
 		return (store.read[agent.paneId] ?? 0) < agent.seq && agent.status !== 'working';
@@ -496,7 +522,7 @@
 					</div>
 				{/if}
 
-				{#if (prefs.value.rollup && store.agents.length > 0) || prefs.value.showGrouping}
+				{#if (prefs.value.rollup && store.agents.length > 0) || prefs.value.showGrouping || machines.length > 1}
 					<div class="mb-3 overflow-hidden rounded-xl border border-hairline bg-card">
 						{#if prefs.value.rollup && store.agents.length > 0}
 							<div
@@ -581,25 +607,68 @@
 								</div>
 							</div>
 						{/if}
+
+						{#if machines.length > 1}
+							<!--
+								Only once a second machine has agents: with one there is nothing
+								to choose. A filter, not a grouping, so it is not behind the
+								grouping setting; the clear line below says when it is on.
+							-->
+							<div
+								class="flex flex-col gap-1.5 px-2 py-2 sm:flex-row sm:items-center sm:gap-2 {(prefs
+									.value.rollup &&
+									store.agents.length > 0) ||
+								prefs.value.showGrouping
+									? 'border-t border-hairline'
+									: ''}"
+							>
+								<span class="px-1 font-mono text-[10px] text-faint">Machine</span>
+								<div
+									class="flex flex-wrap gap-0.5 rounded-lg bg-page p-0.5 sm:max-w-md sm:flex-1"
+									role="group"
+									aria-label="Show one machine"
+								>
+									<button
+										class="zm-other min-h-9 flex-auto rounded-md px-2 text-[11.5px] whitespace-nowrap transition-colors {onMachine ===
+										null
+											? 'bg-chip text-ink shadow-sm'
+											: 'text-muted hover:text-ink'}"
+										aria-pressed={onMachine === null}
+										onclick={() => prefs.set('machineFilter', null)}
+									>
+										All
+									</button>
+									{#each machines as m (m.machine)}
+										{@const on = onMachine === m.machine}
+										<button
+											class="zm-other min-h-9 flex-auto rounded-md px-2 text-[11.5px] whitespace-nowrap transition-colors {on
+												? 'bg-chip text-ink shadow-sm'
+												: 'text-muted hover:text-ink'}"
+											aria-pressed={on}
+											aria-label="{machineName(m.machine)}, {m.n} {m.n === 1 ? 'agent' : 'agents'}"
+											onclick={() => prefs.set('machineFilter', on ? null : m.machine)}
+										>
+											{machineName(m.machine)}
+											<span class="font-mono text-faint">{m.n}</span>
+										</button>
+									{/each}
+								</div>
+							</div>
+						{/if}
 					</div>
 				{/if}
 
-				{#if prefs.value.listFilter && hidden > 0}
+				{#if filteredTo && hidden > 0}
 					<!--
 				A lit badge is a filter that outlives the tab, so the list has to
 				say out loud that it is not showing everything — otherwise a quiet
 				morning and a filter left on from yesterday look identical.
 			-->
 					<div class="mb-3 flex items-center gap-2 text-[12px] text-muted">
-						<span class="min-w-0 flex-1 truncate"
-							>Filtered to {prefs.value.listFilter === 'dirty'
-								? 'unpushed'
-								: prefs.value.listFilter} ·
-							{hidden} hidden</span
-						>
+						<span class="min-w-0 flex-1 truncate">Filtered to {filteredTo} · {hidden} hidden</span>
 						<button
 							class="zm-other shrink-0 rounded-full bg-chip px-3 py-1.5 text-[12px] text-ink"
-							onclick={() => prefs.set('listFilter', null)}>Show all</button
+							onclick={showAll}>Show all</button
 						>
 					</div>
 				{/if}

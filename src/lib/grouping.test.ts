@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+	activeMachine,
 	agentTitle,
 	answerSettled,
 	collapseHome,
 	compareAgentPriority,
 	flatOrder,
 	holdsAnswer,
+	inMachineScope,
 	isDirty,
+	machineCounts,
+	machinesIn,
 	nestWorktrees,
 	nestAgents,
 	shownCount,
@@ -690,5 +694,81 @@ describe('unfolded', () => {
 		expect(ids(['sub'])).toEqual(['root', 'sub', 'b']);
 		expect(ids(['root'])).toEqual(['root']);
 		expect(ids(['root', 'sub'])).toEqual(['root']);
+	});
+});
+
+describe('machine filter', () => {
+	const fleet = [
+		agent({ paneId: 'zed~w1:p1', title: 'zed-idle', machine: 'zed' }),
+		agent({ paneId: 'w1:p1', title: 'local-working', status: 'working' }),
+		agent({ paneId: 'pc~w1:p1', title: 'pc-done', status: 'done', machine: 'pc' }),
+		agent({ paneId: 'pc~w2:p1', title: 'pc-blocked', status: 'blocked', machine: 'pc' }),
+		agent({ paneId: 'zed~w2:p1', title: 'zed-blocked', status: 'blocked', machine: 'zed' })
+	];
+	const shown = (machine: string | null, filter: 'working' | 'done' | null = null) =>
+		partitionAgents(fleet, 'none', 'title', filter, 'bordr', machine).groups.flatMap((g) =>
+			g.agents.map((a) => a.paneId)
+		);
+
+	it('lists this computer first and the other machines by name, however agents arrive', () => {
+		expect(machinesIn(fleet)).toEqual(['', 'pc', 'zed']);
+		expect(machineCounts(fleet)).toEqual([
+			{ machine: '', n: 1 },
+			{ machine: 'pc', n: 2 },
+			{ machine: 'zed', n: 2 }
+		]);
+		const { groups } = partitionAgents(fleet, 'machine', 'title');
+		expect(groups.map((g) => g.left)).toEqual(['This computer · 1', 'pc · 1', 'zed · 1']);
+	});
+
+	it('narrows the groups to one machine, and empty means this computer, not every machine', () => {
+		expect(shown('pc')).toEqual(['pc~w1:p1']);
+		expect(shown('')).toEqual(['w1:p1']);
+		expect(shown(null)).toEqual(['w1:p1', 'pc~w1:p1', 'zed~w1:p1']);
+	});
+
+	it('never hides a blocked agent, whichever machine it runs on', () => {
+		const { blocked } = partitionAgents(fleet, 'none', 'title', null, 'bordr', '');
+		expect(blocked.map((a) => a.paneId)).toEqual(['pc~w2:p1', 'zed~w2:p1']);
+		expect(inMachineScope(fleet, '').map((a) => a.paneId)).toEqual([
+			'w1:p1',
+			'pc~w2:p1',
+			'zed~w2:p1'
+		]);
+	});
+
+	it('combines with the badge filter', () => {
+		expect(shown('pc', 'done')).toEqual(['pc~w1:p1']);
+		expect(shown('', 'done')).toEqual([]);
+	});
+
+	/**
+	 * Kept rather than cleared, because another machine's agents arrive a
+	 * refresh late and a machine can drop off and come back.
+	 */
+	it('treats a machine with no agents in the list as no filter', () => {
+		expect(activeMachine(fleet, 'gone')).toBeNull();
+		expect(activeMachine(fleet, 'pc')).toBe('pc');
+		expect(shown('gone')).toEqual(shown(null));
+		expect(activeMachine([agent({ paneId: 'pc~w1:p1', machine: 'pc' })], '')).toBeNull();
+	});
+
+	it('swipes through only the machine on screen, blocked agents first', () => {
+		expect(flatOrder(fleet, 'none', 'title', null, 'bordr', 'zed')).toEqual([
+			'pc~w2:p1',
+			'zed~w2:p1',
+			'zed~w1:p1'
+		]);
+	});
+
+	it('counts a sub-agent under its parent as listed, not hidden', () => {
+		const family = [
+			agent({ paneId: 'p', status: 'working' }),
+			agent({ paneId: 'k', status: 'working', parentPaneId: 'p' }),
+			agent({ paneId: 'other', status: 'idle' })
+		];
+		const split = partitionAgents(family, 'none', 'title', 'working');
+		expect(split.groups[0].agents.map((a) => a.paneId)).toEqual(['p']);
+		expect(family.length - shownCount(split)).toBe(1);
 	});
 });
