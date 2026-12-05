@@ -111,6 +111,14 @@ describe('redactSecrets', () => {
 		}
 	});
 
+	it('redacts a secret escaped many times over, as JSON inside JSON', () => {
+		for (const depth of [17, 31, 63]) {
+			const q = '\\'.repeat(depth) + '"';
+			expect(redactSecrets(`password=${q}hunter2${q}`)).not.toContain('hunter2');
+			expect(redactSecrets(`{${q}password${q}: ${q}hunter2${q}}`)).not.toContain('hunter2');
+		}
+	});
+
 	it('stays fast on a long run of backslashes', () => {
 		const started = performance.now();
 		redactSecrets('\\'.repeat(100_000));
