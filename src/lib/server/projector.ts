@@ -1,5 +1,5 @@
 import type { AgentSummary } from '#lib/types.js';
-import { checkCompatibility, getManager, listAgents, unreachableCompatibility } from './herdr';
+import { checkCompatibility, getManager, listAllAgents, unreachableCompatibility } from './herdr';
 import { enrichAgents } from './enrich';
 import { observeStatus } from './push';
 import type { Compatibility } from './herdr/compat';
@@ -178,7 +178,7 @@ class Projector {
 
 	private async refreshOnce(): Promise<void> {
 		try {
-			const [listed, compat] = await Promise.all([listAgents({}), checkCompatibility()]);
+			const [listed, compat] = await Promise.all([listAllAgents({}), checkCompatibility()]);
 			// Preview and blocked-pane pickers, so the list can show what each
 			// agent is doing and answer without opening it.
 			const agents = await enrichAgents(listed);

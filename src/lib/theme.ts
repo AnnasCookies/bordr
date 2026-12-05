@@ -51,7 +51,7 @@ export function harnessHex(agent: string, dark: boolean): string {
 /** Status rail fill. `unknown` is a dashed rail, so it has no solid class. */
 export const STATUS_RAIL: Record<string, string> = {
 	blocked: 'bg-blocked',
-	working: 'bg-working',
+	working: 'bg-status-working',
 	done: 'bg-done',
 	idle: 'bg-idle-rail'
 };
@@ -59,7 +59,7 @@ export const STATUS_RAIL: Record<string, string> = {
 /** The status word beside a row title. */
 export const STATUS_INK: Record<string, string> = {
 	blocked: 'text-blocked-ink',
-	working: 'text-working',
+	working: 'text-status-working',
 	done: 'text-done',
 	idle: 'text-faint',
 	unknown: 'text-faint'

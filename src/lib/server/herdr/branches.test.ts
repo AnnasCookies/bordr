@@ -89,7 +89,8 @@ describe('branchesFor', () => {
 			branch: 'main',
 			ahead: 2,
 			behind: 1,
-			url: 'https://github.com/sling86/bordr/tree/main'
+			url: 'https://github.com/sling86/bordr/tree/main',
+			repo: { key: `${clone}/.git`, name: 'clone', linked: false }
 		});
 
 		rmSync(root, { recursive: true, force: true });

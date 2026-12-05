@@ -8,7 +8,7 @@ import { observeStatus } from './push';
  * doubles stand in for herdr so the tests can make it slow, dead, or back.
  */
 const herdr = vi.hoisted(() => ({
-	listAgents: vi.fn<() => Promise<AgentSummary[]>>(),
+	listAllAgents: vi.fn<() => Promise<AgentSummary[]>>(),
 	checkCompatibility: vi.fn<() => Promise<Compatibility>>(),
 	getManager: vi.fn<() => Promise<{ onEvent: (fn: () => void) => () => void }>>(),
 	unreachableCompatibility: (cause: unknown): Compatibility => ({
@@ -49,7 +49,7 @@ beforeEach(() => {
 	vi.resetModules();
 	reads.value = {};
 	vi.mocked(observeStatus).mockClear();
-	herdr.listAgents.mockReset();
+	herdr.listAllAgents.mockReset();
 	herdr.checkCompatibility.mockReset().mockResolvedValue(OK);
 	herdr.getManager.mockReset().mockResolvedValue({ onEvent: () => () => {} });
 });
@@ -66,18 +66,20 @@ async function load() {
 describe('projector refresh', () => {
 	it('notifies from lifecycle truth before displaying a read completion as idle', async () => {
 		reads.value = { a: 1 };
-		herdr.listAgents.mockResolvedValue([{ ...agent('a'), status: 'done', preview: '✓ Finished' }]);
+		herdr.listAllAgents.mockResolvedValue([
+			{ ...agent('a'), status: 'done', preview: '✓ Finished' }
+		]);
 		const projector = await load();
 		const subscriber = () => {};
 		const projection = await projector.subscribe(subscriber);
-		expect(herdr.listAgents).toHaveBeenCalledWith({});
+		expect(herdr.listAllAgents).toHaveBeenCalledWith({});
 		expect(observeStatus).toHaveBeenCalledWith('a', 'done');
 		expect(projection.agents[0]).toMatchObject({ status: 'idle', preview: 'Finished' });
 		projector.unsubscribe(subscriber);
 	});
 	it('runs once more when an event lands mid-refresh, instead of dropping it', async () => {
 		let release: (() => void) | undefined;
-		herdr.listAgents
+		herdr.listAllAgents
 			.mockImplementationOnce(
 				() =>
 					new Promise((resolve) => {
@@ -100,36 +102,36 @@ describe('projector refresh', () => {
 		// Not yet: the follow-up waits out the quiet window rather than
 		// running back to back, so a streaming pane cannot make the passes
 		// continuous.
-		expect(herdr.listAgents).toHaveBeenCalledTimes(1);
+		expect(herdr.listAllAgents).toHaveBeenCalledTimes(1);
 		await new Promise((r) => setTimeout(r, 200));
 
-		expect(herdr.listAgents).toHaveBeenCalledTimes(2);
+		expect(herdr.listAllAgents).toHaveBeenCalledTimes(2);
 		expect(seen.at(-1)).toEqual(['a', 'b']);
 	});
 
 	it('re-reads on a timer while it has subscribers, and stops when the last one leaves', async () => {
 		vi.useFakeTimers();
-		herdr.listAgents.mockResolvedValue([agent('a')]);
+		herdr.listAllAgents.mockResolvedValue([agent('a')]);
 
 		const projector = await load();
 		const fn = () => {};
 		await projector.subscribe(fn);
-		const after = herdr.listAgents.mock.calls.length;
+		const after = herdr.listAllAgents.mock.calls.length;
 
 		// herdr sends nothing for a dialog drawn in place on an idle pane, so
 		// a watched projection is re-read on a beat of its own.
 		await vi.advanceTimersByTimeAsync(3_100);
-		expect(herdr.listAgents).toHaveBeenCalledTimes(after + 1);
+		expect(herdr.listAllAgents).toHaveBeenCalledTimes(after + 1);
 		await vi.advanceTimersByTimeAsync(3_000);
-		expect(herdr.listAgents).toHaveBeenCalledTimes(after + 2);
+		expect(herdr.listAllAgents).toHaveBeenCalledTimes(after + 2);
 
 		projector.unsubscribe(fn);
 		await vi.advanceTimersByTimeAsync(10_000);
-		expect(herdr.listAgents).toHaveBeenCalledTimes(after + 2);
+		expect(herdr.listAllAgents).toHaveBeenCalledTimes(after + 2);
 	});
 
 	it('does not fan out a projection identical to the last one', async () => {
-		herdr.listAgents.mockResolvedValue([agent('a')]);
+		herdr.listAllAgents.mockResolvedValue([agent('a')]);
 
 		const projector = await load();
 		let notified = 0;
@@ -146,12 +148,12 @@ describe('projector refresh', () => {
 		projector.poke();
 		await flush();
 
-		expect(herdr.listAgents.mock.calls.length).toBeGreaterThanOrEqual(3);
+		expect(herdr.listAllAgents.mock.calls.length).toBeGreaterThanOrEqual(3);
 		expect(notified).toBe(before);
 	});
 
 	it('publishes an unreachable compat when herdr dies after boot', async () => {
-		herdr.listAgents
+		herdr.listAllAgents
 			.mockResolvedValueOnce([agent('a')])
 			.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 
@@ -174,7 +176,7 @@ describe('projector refresh', () => {
 		herdr.getManager
 			.mockRejectedValueOnce(new Error('connect ENOENT'))
 			.mockResolvedValue({ onEvent: () => () => {} });
-		herdr.listAgents.mockResolvedValue([agent('a')]);
+		herdr.listAllAgents.mockResolvedValue([agent('a')]);
 
 		const projector = await load();
 		const received: string[][] = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { afterClose } from './after-close';
-import { currentTabPanes, swipeSequence } from './swipe-order';
+import { currentTabPanes, onMachine, swipeSequence } from './swipe-order';
 
 const tree = (ids: string[]) => [{ tabs: [{ panes: ids.map((paneId) => ({ paneId })) }] }];
 const ORDER = ['a1', 'b1', 'c1', 'd1'];
@@ -144,4 +144,20 @@ it('keeps shells but never resurrects agents excluded by the list filter', () =>
 			]
 		)
 	).toEqual(['a', 'shell']);
+});
+
+describe('onMachine', () => {
+	const TREE = [
+		{ machine: '', tabs: [{ panes: [{ paneId: 'w1:p1', hasAgent: true }, { paneId: 'w1:p2' }] }] },
+		{
+			machine: 'pc',
+			tabs: [{ panes: [{ paneId: 'pc~w1:p1', hasAgent: true }, { paneId: 'pc~w1:p2' }] }]
+		}
+	];
+
+	/** A shell is not an agent, so only the tree can keep it off a filtered swipe. */
+	it('keeps another machine’s shells out of a swipe narrowed to this computer', () => {
+		expect(swipeSequence(['w1:p1'], onMachine(TREE, ''))).toEqual(['w1:p1', 'w1:p2']);
+		expect(swipeSequence(['w1:p1'], onMachine(TREE, null))).toEqual(['w1:p1', 'w1:p2', 'pc~w1:p2']);
+	});
 });

@@ -2,8 +2,35 @@ import { pickerIdentity } from './picker-shortcut';
 import type { AgentStatus, AgentSummary, WorkspaceNode } from '#lib/types.js';
 import type { GroupBy, SortBy } from '#lib/prefs.svelte.js';
 
+/**
+ * bordr's own look, or Herdr's: its section names and order, status colours and
+ * marks. Only the look changes; nesting and sorting are the same either way.
+ */
+export type Look = 'bordr' | 'herdr';
+
 /** Order statuses appear in the rollup and in status grouping. */
 export const STATUS_ORDER: AgentStatus[] = ['blocked', 'working', 'done', 'idle', 'unknown'];
+/** Herdr's order: finished work before running work. */
+const HERDR_STATUS_ORDER: AgentStatus[] = ['blocked', 'done', 'working', 'idle', 'unknown'];
+
+export function statusOrder(look: Look = 'bordr'): AgentStatus[] {
+	return look === 'herdr' ? HERDR_STATUS_ORDER : STATUS_ORDER;
+}
+
+/** What Herdr calls each status as a section heading. */
+const HERDR_SECTION: Record<string, string> = {
+	blocked: 'Needs you',
+	done: 'Done',
+	working: 'Working',
+	idle: 'Idle',
+	unknown: 'Other'
+};
+
+/** A status as a section heading: Herdr's name, or bordr's plain status word. */
+export function sectionLabel(status: string, look: Look = 'bordr'): string {
+	if (look === 'herdr') return HERDR_SECTION[status] ?? 'Other';
+	return status === 'blocked' ? 'needs you' : status;
+}
 
 /** Herdr's priority-mode attention queue, highest first. */
 const ATTENTION_PRIORITY: Record<string, number> = {
@@ -22,14 +49,21 @@ const ATTENTION_PRIORITY: Record<string, number> = {
  * workspace, tab and pane order instead of inventing an alphabetical one.
  */
 export function compareAgentPriority(
-	a: { status: string; seq: number },
-	b: { status: string; seq: number }
+	a: { status: string; seq: number; since?: number },
+	b: { status: string; seq: number; since?: number }
 ): number {
-	return (ATTENTION_PRIORITY[b.status] ?? 0) - (ATTENTION_PRIORITY[a.status] ?? 0) || b.seq - a.seq;
+	// Herdr: rank, then how recently the status changed, then the change counter.
+	return (
+		(ATTENTION_PRIORITY[b.status] ?? 0) - (ATTENTION_PRIORITY[a.status] ?? 0) ||
+		(b.since ?? 0) - (a.since ?? 0) ||
+		b.seq - a.seq
+	);
 }
 
-/** Grouping order excludes blocked — those are pinned above every group. */
-const GROUPED_STATUSES = STATUS_ORDER.filter((s) => s !== 'blocked');
+/** A sub-agent is never `done`: it reports to its parent, and the parent's done is the news. */
+export function familyStatus(agent: { status: string; parentPaneId?: string }): string {
+	return agent.parentPaneId && agent.status === 'done' ? 'idle' : agent.status;
+}
 
 export interface AgentGroup {
 	key: string;
@@ -41,6 +75,8 @@ export interface AgentGroup {
 	status?: AgentStatus;
 	agent?: string;
 	agents: AgentSummary[];
+	/** What each agent in `agents` started, flattened in tree order, for the rows under it. */
+	kids?: Record<string, { agent: AgentSummary; depth: number; last: boolean }[]>;
 }
 
 /**
@@ -90,15 +126,18 @@ export function agentTitle(
 const byTitle = (a: AgentSummary, b: AgentSummary) =>
 	(a.title || a.paneId).localeCompare(b.title || b.paneId, 'en');
 
-export function sortAgents(agents: AgentSummary[], sort: SortBy): AgentSummary[] {
+export function sortAgents(
+	agents: AgentSummary[],
+	sort: SortBy,
+	look: Look = 'bordr'
+): AgentSummary[] {
 	const list = [...agents];
 	if (sort === 'title') return list.sort(byTitle);
 	// Highest seq first: the pane that changed most recently is the one you
 	// are most likely to want.
 	if (sort === 'recent') return list.sort((a, b) => b.seq - a.seq || byTitle(a, b));
-	return list.sort(
-		(a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byTitle(a, b)
-	);
+	const order = statusOrder(look);
+	return list.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || byTitle(a, b));
 }
 
 /**
@@ -107,8 +146,8 @@ export function sortAgents(agents: AgentSummary[], sort: SortBy): AgentSummary[]
  * Blocked panes are removed from the groups they would otherwise fall into, so
  * an agent waiting on you appears exactly once however the list is grouped.
  *
- * Blocked panes are also exempt from the badge filter. The filter is
- * persisted, so one left lit from yesterday would otherwise hide an agent
+ * Blocked panes are also exempt from the badge and machine filters. Both are
+ * persisted, so one left on from yesterday would otherwise hide an agent
  * that is waiting on you right now — and the service worker's summary
  * notification opens `/` precisely because blocked agents are pinned to the
  * top of it. A filter narrows the groups; it never hides a question.
@@ -117,51 +156,118 @@ export function partitionAgents(
 	agents: AgentSummary[],
 	groupBy: GroupBy,
 	sort: SortBy,
-	filter: ListFilter | null = null
+	filter: ListFilter | null = null,
+	look: Look = 'bordr',
+	machine: string | null = null
 ): { blocked: AgentSummary[]; groups: AgentGroup[] } {
-	const blocked = sortAgents(
-		agents.filter((a) => a.status === 'blocked'),
-		sort
-	);
 	// Narrowed here rather than at the caller, so every reader of the list —
 	// the page, and the conversation's swipe order — sees the same rows.
-	const rest = agents.filter(
+	const scoped = inMachineScope(agents, machine);
+	const blocked = sortAgents(
+		scoped.filter((a) => a.status === 'blocked'),
+		sort,
+		look
+	);
+	const rest = scoped.filter(
 		(a) => a.status !== 'blocked' && (filter === null || matchesFilter(a, filter))
 	);
 
+	// What an agent started hangs under it, wherever its own status would put it,
+	// and the family sits in the group of its most urgent member (Herdr's rule).
+	// Agents with no parent link come out one to a family, so nothing moves.
+	const families = nestAgents(rest).map((f) => ({
+		...f,
+		urgent: f.members.reduce(
+			(best, m) =>
+				compareAgentPriority(
+					{ status: familyStatus(m.pane), seq: m.pane.seq },
+					{ status: familyStatus(best), seq: best.seq }
+				) < 0
+					? m.pane
+					: best,
+			f.root
+		)
+	}));
+	const familyOf = new Map(families.map((f) => [f.root.paneId, f]));
+	const roots = families.map((f) => f.root);
+	const kidsOf = (list: AgentSummary[]): AgentGroup['kids'] => {
+		const out: NonNullable<AgentGroup['kids']> = {};
+		for (const root of list) {
+			const below = familyOf.get(root.paneId)?.members.slice(1) ?? [];
+			if (below.length)
+				out[root.paneId] = below.map((m) => ({ agent: m.pane, depth: m.depth, last: m.last }));
+		}
+		return Object.keys(out).length ? out : undefined;
+	};
+
 	if (groupBy === 'none') {
+		const list = sortAgents(roots, sort, look);
 		return {
 			blocked,
-			groups: rest.length
-				? [{ key: 'all', left: '', right: '', agents: sortAgents(rest, sort) }]
+			groups: roots.length
+				? [{ key: 'all', left: '', right: '', agents: list, kids: kidsOf(list) }]
 				: []
 		};
 	}
 
 	if (groupBy === 'status') {
-		const groups = GROUPED_STATUSES.map((status) => {
-			const list = rest.filter((a) => a.status === status);
-			return {
-				key: status,
-				left: `${status} · ${list.length}`,
-				right: '',
-				status,
-				agents: sortAgents(list, sort)
-			};
-		}).filter((g) => g.agents.length > 0);
+		// Blocked is left out: those are pinned above every group.
+		const grouped = statusOrder(look).filter((s) => s !== 'blocked');
+		const groups = grouped
+			.map((status) => {
+				const list = sortAgents(
+					roots.filter((a) => familyStatus(familyOf.get(a.paneId)!.urgent) === status),
+					sort,
+					look
+				);
+				return {
+					key: status,
+					left: `${sectionLabel(status, look)} · ${list.length}`,
+					right: '',
+					status,
+					agents: list,
+					kids: kidsOf(list)
+				};
+			})
+			.filter((g) => g.agents.length > 0);
+		return { blocked, groups };
+	}
+
+	if (groupBy === 'machine') {
+		const groups = machinesIn(roots)
+			.map((machine) => {
+				const list = sortAgents(
+					roots.filter((a) => machineOf(a) === machine),
+					sort,
+					look
+				);
+				return {
+					key: `machine:${machine}`,
+					left: `${machineName(machine)} · ${list.length}`,
+					right: '',
+					agents: list,
+					kids: kidsOf(list)
+				};
+			})
+			.filter((g) => g.agents.length > 0);
 		return { blocked, groups };
 	}
 
 	if (groupBy === 'harness') {
-		const names = [...new Set(rest.map((a) => a.agent))].sort((a, b) => a.localeCompare(b, 'en'));
+		const names = [...new Set(roots.map((a) => a.agent))].sort((a, b) => a.localeCompare(b, 'en'));
 		const groups = names.map((agent) => {
-			const list = rest.filter((a) => a.agent === agent);
+			const list = sortAgents(
+				roots.filter((a) => a.agent === agent),
+				sort,
+				look
+			);
 			return {
 				key: agent,
 				left: `${agent} · ${list.length}`,
 				right: '',
 				agent,
-				agents: sortAgents(list, sort)
+				agents: list,
+				kids: kidsOf(list)
 			};
 		});
 		return { blocked, groups };
@@ -171,7 +277,7 @@ export function partitionAgents(
 	const seen: string[] = [];
 	const byWorkspace: Record<string, AgentSummary[]> = {};
 	const labels: Record<string, AgentSummary> = {};
-	for (const agent of rest) {
+	for (const agent of roots) {
 		const key = agent.workspaceId || 'other';
 		if (!byWorkspace[key]) {
 			byWorkspace[key] = [];
@@ -186,7 +292,8 @@ export function partitionAgents(
 			key,
 			left: labels[key].workspaceLabel || labels[key].title || key,
 			right: collapseHome(labels[key].cwd),
-			agents: sortAgents(byWorkspace[key], sort)
+			agents: sortAgents(byWorkspace[key], sort, look),
+			kids: kidsOf(byWorkspace[key])
 		}))
 	};
 }
@@ -207,6 +314,74 @@ export function isDirty(agent: AgentSummary): boolean {
 
 export function matchesFilter(agent: AgentSummary, filter: ListFilter): boolean {
 	return filter === 'dirty' ? isDirty(agent) : agent.status === filter;
+}
+
+/** The machine an agent runs on, by its label; empty for this computer. */
+export function machineOf(agent: AgentSummary): string {
+	return agent.machine ?? '';
+}
+
+/** A machine as the list names it. */
+export function machineName(machine: string): string {
+	return machine || 'This computer';
+}
+
+/**
+ * The machines with agents in a list: this computer first, the rest by name.
+ *
+ * By name, not in the order agents arrive: the server sorts agents by status,
+ * so arrival order reshuffled the machines every time an agent started or
+ * finished, and a row of buttons must hold still under your thumb.
+ */
+export function machinesIn(agents: AgentSummary[]): string[] {
+	return [...new Set(agents.map(machineOf))].sort(
+		(a, b) => Number(a !== '') - Number(b !== '') || a.localeCompare(b, 'en')
+	);
+}
+
+/** Each machine in the list with how many agents it runs, for the machine buttons. */
+export function machineCounts(agents: AgentSummary[]): Array<{ machine: string; n: number }> {
+	return machinesIn(agents).map((machine) => ({
+		machine,
+		n: agents.filter((a) => machineOf(a) === machine).length
+	}));
+}
+
+/**
+ * The machine the list is narrowed to, or null for every machine.
+ *
+ * A chosen machine with no agents in the list counts as no filter. That is
+ * worked out here rather than by clearing the setting: another machine's
+ * agents arrive a refresh after this one's, and a machine that drops off for
+ * a minute comes back. Clearing would lose the choice; applying it anyway
+ * would leave a list that is empty for a reason nothing on screen explains.
+ */
+export function activeMachine(agents: AgentSummary[], chosen: string | null): string | null {
+	if (chosen === null) return null;
+	return agents.some((a) => machineOf(a) === chosen) ? chosen : null;
+}
+
+/**
+ * What the machine filter leaves in view: the chosen machine's agents, and
+ * every blocked agent wherever it runs, because a filter never hides a question.
+ */
+export function inMachineScope(agents: AgentSummary[], chosen: string | null): AgentSummary[] {
+	const only = activeMachine(agents, chosen);
+	if (only === null) return agents;
+	return agents.filter((a) => a.status === 'blocked' || machineOf(a) === only);
+}
+
+/**
+ * How many agents a partitioned list shows, sub-agents under their parent
+ * included. The filter's "N hidden" line is every agent less this; counting
+ * only the top rows called a nested sub-agent hidden when it was on screen.
+ */
+export function listedCount({ blocked, groups }: ReturnType<typeof partitionAgents>): number {
+	return groups.reduce(
+		(n, g) =>
+			n + g.agents.length + Object.values(g.kids ?? {}).reduce((k, kids) => k + kids.length, 0),
+		blocked.length
+	);
 }
 
 /**
@@ -284,10 +459,16 @@ export function flatOrder(
 	agents: AgentSummary[],
 	groupBy: GroupBy,
 	sort: SortBy,
-	filter: ListFilter | null = null
+	filter: ListFilter | null = null,
+	look: Look = 'bordr',
+	machine: string | null = null
 ): string[] {
-	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter);
-	return [...blocked, ...groups.flatMap((g) => g.agents)].map((a) => a.paneId);
+	const { blocked, groups } = partitionAgents(agents, groupBy, sort, filter, look, machine);
+	const below = (g: (typeof groups)[number], a: AgentSummary) =>
+		g.kids?.[a.paneId]?.map((k) => k.agent) ?? [];
+	return [...blocked, ...groups.flatMap((g) => g.agents.flatMap((a) => [a, ...below(g, a)]))].map(
+		(a) => a.paneId
+	);
 }
 
 export type WorkspaceRow =
@@ -331,4 +512,130 @@ export function nestWorktrees(workspaces: WorkspaceNode[]): WorkspaceRow[] {
 		}
 	}
 	return rows;
+}
+
+/** What `nestAgents` needs to know about a pane. */
+export interface FamilyPane {
+	paneId: string;
+	/** Absent means yes: the agent list holds nothing else. */
+	hasAgent?: boolean;
+	parentPaneId?: string;
+}
+
+export interface AgentFamily<T extends FamilyPane> {
+	/** The agent the family hangs from. */
+	root: T;
+	/** The root and everything under it, in tree order, with how far in each sits. */
+	members: { pane: T; depth: number; last: boolean; kids: number }[];
+	/** The most urgent member by the caller's order, which is where the family sorts. */
+	urgent: T;
+}
+
+/** Deep enough for any real chain; stops a looped parent link (a reused pid) running away. */
+const MAX_DEPTH = 6;
+
+/**
+ * Agents with whatever they started nested underneath, the way Herdr's agents
+ * list draws them.
+ *
+ * A pane is shown if it is an agent, or if it hangs off something shown, so a
+ * `>_ news-refresh` shell under its agent appears and a loose shell does not.
+ * Panes with no `parentPaneId` (every pane on the TUI backend) come out as
+ * one-member families in the order given, which is the flat list as before.
+ *
+ * With `urgency` set, families sort by their most urgent member and the
+ * members keep their place under the root. Without it the order is untouched.
+ */
+export function nestAgents<T extends FamilyPane>(
+	panes: T[],
+	urgency?: (a: T, b: T) => number
+): AgentFamily<T>[] {
+	const byId = new Map(panes.map((p) => [p.paneId, p]));
+	const shown = new Map<string, boolean>();
+	const isShown = (p: T, depth = 0): boolean => {
+		const known = shown.get(p.paneId);
+		if (known !== undefined) return known;
+		const parent = p.parentPaneId ? byId.get(p.parentPaneId) : undefined;
+		const result =
+			p.hasAgent !== false || (!!parent && depth < MAX_DEPTH && isShown(parent, depth + 1));
+		shown.set(p.paneId, result);
+		return result;
+	};
+	const visible = panes.filter((p) => isShown(p));
+	const ids = new Set(visible.map((p) => p.paneId));
+	const kidsOf = new Map<string, T[]>();
+	const roots: T[] = [];
+	for (const p of visible) {
+		const parent = p.parentPaneId;
+		if (parent && parent !== p.paneId && ids.has(parent)) {
+			const list = kidsOf.get(parent);
+			if (list) list.push(p);
+			else kidsOf.set(parent, [p]);
+		} else roots.push(p);
+	}
+
+	const placed = new Set<string>();
+	const walk = (p: T, depth: number, last: boolean, out: AgentFamily<T>['members']) => {
+		if (placed.has(p.paneId)) return;
+		placed.add(p.paneId);
+		const kids = (kidsOf.get(p.paneId) ?? []).filter((k) => !placed.has(k.paneId));
+		out.push({ pane: p, depth, last, kids: kids.length });
+		if (depth < MAX_DEPTH) kids.forEach((k, i) => walk(k, depth + 1, i === kids.length - 1, out));
+	};
+
+	const families: AgentFamily<T>[] = [];
+	for (const root of roots) {
+		const members: AgentFamily<T>['members'] = [];
+		walk(root, 0, true, members);
+		const urgent = urgency
+			? members.reduce((best, m) => (urgency(m.pane, best) < 0 ? m.pane : best), root)
+			: root;
+		families.push({ root, members, urgent });
+	}
+	// A parent link that loops has no root; anything it left out is shown flat, not lost.
+	for (const p of visible) {
+		if (placed.has(p.paneId)) continue;
+		const members: AgentFamily<T>['members'] = [];
+		walk(p, 0, true, members);
+		families.push({ root: p, members, urgent: p });
+	}
+	return urgency ? families.sort((a, b) => urgency(a.urgent, b.urgent)) : families;
+}
+
+/** A steady colour for a space's avatar, from its name, so it never changes between visits. */
+export function spaceHue(name: string): number {
+	let h = 0;
+	for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360;
+	return h;
+}
+
+/** The letter in a space's avatar: its first letter or digit, else a dot. */
+export function spaceInitial(name: string): string {
+	return [...name].find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? '·';
+}
+
+/**
+ * A family cut down to the members you want, with the tree marks redone: who is
+ * last under its parent and how many each one still has below it. The root is
+ * always kept.
+ */
+export function trimFamily<T extends FamilyPane>(
+	members: AgentFamily<T>['members'],
+	keep: (member: AgentFamily<T>['members'][number]) => boolean
+): AgentFamily<T>['members'] {
+	const kept = members.filter((m, i) => i === 0 || keep(m));
+	return kept.map((m, i) => {
+		let kids = 0;
+		let last = true;
+		for (let j = i + 1; j < kept.length && kept[j].depth > m.depth; j++)
+			if (kept[j].depth === m.depth + 1) kids++;
+		for (let j = i + 1; j < kept.length; j++) {
+			if (kept[j].depth < m.depth) break;
+			if (kept[j].depth === m.depth) {
+				last = false;
+				break;
+			}
+		}
+		return { ...m, kids, last };
+	});
 }

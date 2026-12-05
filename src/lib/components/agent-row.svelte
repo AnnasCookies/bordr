@@ -53,7 +53,7 @@
 				{agentTitle(agent.title, agent.workspaceLabel, agent.paneId, agent.agent)}
 			</span>
 			{#if unread}
-				<span class="h-[7px] w-[7px] shrink-0 rounded-full bg-working" aria-label="unread"></span>
+				<span class="h-[7px] w-[7px] shrink-0 rounded-full bg-done" aria-label="unread"></span>
 			{/if}
 			{#if prefs.value.listDetail && agent.focused}
 				<!-- herdr says which pane the terminal itself is on; it is the one
@@ -61,6 +61,12 @@
 				<span
 					class="shrink-0 rounded bg-chip px-1 font-mono text-[9.5px] text-faint"
 					title="The terminal is looking at this pane">on screen</span
+				>
+			{/if}
+			{#if agent.machine}
+				<span
+					class="shrink-0 rounded bg-chip px-1 font-mono text-[9.5px] text-muted"
+					title="Runs on {agent.machine}">{agent.machine}</span
 				>
 			{/if}
 			<span class="shrink-0 font-mono text-[10.5px] {STATUS_INK[agent.status] ?? 'text-faint'}">

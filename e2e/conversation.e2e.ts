@@ -510,6 +510,10 @@ test('route refresh waits for a pause in typing', async ({ page }) => {
 
 	const box = page.getByRole('textbox', { name: 'Message' });
 	await box.fill('c');
+	// A refresh already past its typing check when the page opened still sends
+	// its request; on a busy pane that lands just after the first key. Let it
+	// land (well inside the 600ms quiet window) before counting.
+	await page.waitForTimeout(300);
 	detailRequests = 0;
 	await page.keyboard.type('ontinuous typing keeps expensive transcript refreshes off this path', {
 		delay: 45
