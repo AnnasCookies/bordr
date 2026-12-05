@@ -271,9 +271,10 @@ test('back returns to the agents list from deep in Files', async ({ page }) => {
 test('a link back to the agents list steps back rather than stacking another', async ({ page }) => {
 	await page.goto('/');
 	const before = await page.evaluate(() => history.length);
-	await page.getByRole('link', { name: 'Settings' }).first().click();
+	// Exact: an agent titled "… settings missing" is also a link named Settings.
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
 	await expect(page).toHaveURL(/\/settings/);
-	await page.getByRole('link', { name: 'Agents' }).first().click();
+	await page.getByRole('link', { name: 'Agents', exact: true }).first().click();
 	await expect(page).toHaveURL(/\/$|\/\?/);
 	// history.length never shrinks; a step back leaves it where the push put it.
 	expect(await page.evaluate(() => history.length)).toBe(before + 1);
