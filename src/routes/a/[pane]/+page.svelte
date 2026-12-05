@@ -354,6 +354,8 @@
 	 * next tap sends a second keystroke to a terminal.
 	 */
 	let sendingIndex = $state(-1);
+	/** The pane an answer is going out on, so only a tap there waits behind it. */
+	let answeringPane = '';
 	/**
 	 * Boxes just ticked, drawn at once while the server confirms: on a bad link
 	 * the box sat unchanged for seconds and the next tap un-ticked it.
@@ -2299,8 +2301,11 @@
 		const scope = target?.scope ?? detail.readScope ?? '';
 		// A tap on another box while one is still going out is kept, not dropped:
 		// ticks are relative key presses, so they go one after another in order.
+		// Only behind an answer on this pane: nothing else (typing into a question,
+		// an answer on a pane just left) drains the queue afterwards.
 		if (
 			busy &&
+			answeringPane === paneId &&
 			!target &&
 			!submit &&
 			text === undefined &&
@@ -2329,6 +2334,7 @@
 			return false;
 		busy = true;
 		sendingIndex = index;
+		answeringPane = paneId;
 		uncertain = null;
 		let ok = false;
 
@@ -2458,6 +2464,7 @@
 		} finally {
 			busy = false;
 			sendingIndex = -1;
+			answeringPane = '';
 			sendingKey = '';
 			sendingPaneId = '';
 			sendingScope = '';
