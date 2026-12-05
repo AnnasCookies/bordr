@@ -117,7 +117,11 @@
 					body: JSON.stringify({ text: path })
 				})
 			);
-			sendResult = response.ok ? 'Sent.' : 'Could not send it.';
+			sendResult = response.ok
+				? 'Sent.'
+				: response.status === 504
+					? 'Not confirmed yet. It may still arrive, so check before sending again.'
+					: 'Could not send it.';
 		} catch {
 			sendResult = 'Could not send it.';
 		}

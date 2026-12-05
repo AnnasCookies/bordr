@@ -20,6 +20,7 @@ import {
 	claudeSessionId,
 	openTranscript,
 	remotePiSession,
+	agentInFront,
 	agentKind,
 	agentStatus,
 	placements,
@@ -30,6 +31,7 @@ import {
 } from './core';
 import { HerdrRequestError } from './client';
 import {
+	agentBehind,
 	agyConversation,
 	agyLogConversation,
 	piSessionByStart,
@@ -174,6 +176,25 @@ describe('viaLoginShell', () => {
 		});
 	}
 
+	const bash =
+		process.platform === 'win32'
+			? ''
+			: spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
+	it.skipIf(!bash)('runs a shell function named after the agent, as a typed command would', () => {
+		const profile = mkdtempSync(join(tmpdir(), 'bordr-shell-fn-'));
+		try {
+			writeFileSync(join(profile, '.bash_profile'), 'agentx() { printf "fn<%s>" "$@"; }\n');
+			const [file, ...args] = viaLoginShell(['agentx', 'two words'], bash);
+			const run = spawnSync(file, args, {
+				encoding: 'utf8',
+				env: { PATH: process.env.PATH, HOME: profile, TERM: 'dumb' }
+			});
+			expect(run.stdout).toBe('fn<two words>');
+		} finally {
+			rmSync(profile, { recursive: true, force: true });
+		}
+	});
+
 	it('runs the agent directly with no shell or one it cannot pass argv through', () => {
 		expect(viaLoginShell(['claude'], '')).toEqual(['claude']);
 		expect(viaLoginShell(['claude'], '/usr/bin/nu')).toEqual(['claude']);
@@ -254,6 +275,54 @@ describe('judgeCompatibility on core', () => {
 			}
 		);
 		expect(judgeCompatibility({ backend: 'core', generation: 2 }).level).toBe('incompatible');
+	});
+});
+
+describe('agent behind the foreground', () => {
+	// A fake /proc: shell 10 -> python3 wrapper 11 -> claude 12, and a plain shell 20.
+	const proc = mkdtempSync(join(tmpdir(), 'bordr-proc-'));
+	const task = (pid: number, children: number[], argv: string[]) => {
+		mkdirSync(join(proc, String(pid), 'task', String(pid)), { recursive: true });
+		writeFileSync(join(proc, String(pid), 'task', String(pid), 'children'), children.join(' '));
+		writeFileSync(join(proc, String(pid), 'cmdline'), argv.join('\0') + '\0');
+	};
+	task(10, [11], ['/usr/bin/bash']);
+	task(11, [12], ['python3', '/home/u/bin/launch-agent.py', 'claude']);
+	task(12, [], ['/home/u/.local/bin/claude', '--resume', 'abc']);
+	task(20, [], ['/usr/bin/bash']);
+	// shell 30 -> wrapper 31 -> an npm-installed agent run by node, 32
+	task(30, [31], ['/usr/bin/bash']);
+	task(31, [32], ['/home/u/bin/wrap']);
+	task(32, [], ['/usr/bin/node', '/usr/lib/node_modules/codex/bin/codex.js']);
+	afterAll(() => rmSync(proc, { recursive: true, force: true }));
+	const isAgent = (argv: string[]) => (argv[0]?.endsWith('/claude') ? 'claude' : '');
+
+	it('finds the agent under a wrapper or a shell, nearest first', () => {
+		expect(agentBehind(11, isAgent, 3, proc)).toMatchObject({ pid: 12, name: 'claude' });
+		expect(agentBehind(10, isAgent, 3, proc)).toMatchObject({ pid: 12, name: 'claude' });
+		expect(agentBehind(20, isAgent, 3, proc)).toBeNull();
+		expect(agentBehind(10, isAgent, 1, proc)).toBeNull();
+	});
+
+	it("puts the agent in front, so kind and Claude's pid record follow it", () => {
+		const shell = claude({
+			status: null,
+			reported: false,
+			foreground: { pid: 10, name: 'bash', argv: ['/usr/bin/bash'], cwd: '/w' }
+		});
+		const behind = (pid: number, kindOf: (argv: string[]) => string) =>
+			agentBehind(pid, kindOf, 3, proc);
+		const fg = agentInFront(shell, behind);
+		expect(fg).toMatchObject({ pid: 12, name: 'claude', cwd: '/w' });
+		expect(agentKind({ ...shell, foreground: fg })).toBe('claude');
+		// An agent already in front, or nothing behind a shell, is left as it is.
+		const direct = claude({ foreground: { pid: 12, name: 'claude', argv: ['claude'] } });
+		expect(agentInFront(direct, behind)).toBe(direct.foreground);
+		const bare = claude({ status: null, foreground: { pid: 20, name: 'bash', argv: ['bash'] } });
+		expect(agentInFront(bare, behind)).toBe(bare.foreground);
+		// An agent run as `node …/codex.js` behind a wrapper, the form the foreground check knows.
+		const wrapped = claude({ status: null, foreground: { pid: 30, name: 'bash', argv: ['bash'] } });
+		expect(agentInFront(wrapped, behind)).toMatchObject({ pid: 32, name: 'codex' });
 	});
 });
 
@@ -674,18 +743,51 @@ describe('CoreClient over a socket', () => {
 		expect(await client.startAgent('codex', '/home/u/repo', [], '')).toBe('t9');
 		expect(await client.startAgent('codex', '/home/u/repo', ['--no-daemon'], '')).toBe('t9');
 		await client.startAgent('claude', '/home/u/repo', [], '');
-		expect(calls.map((c) => c.params.argv)).toEqual([
+		expect(calls.filter((c) => c.method === 'terminal.run').map((c) => c.params.argv)).toEqual([
 			['codex', '--no-daemon'],
 			['codex', '--no-daemon'],
 			['claude']
 		]);
 	});
 
+	it('labels a started agent with a space, so herdr-app shows it', async () => {
+		const client = new CoreClient(path);
+		calls.length = 0;
+		await client.startAgent('claude', '/home/u/repo', [], '');
+		await client.startAgent('claude', '/home/u/elsewhere', [], '');
+		const [open, fresh] = calls.filter((c) => c.method === 'terminal.run');
+		// The space already on that folder, else a new id Herdr makes a space for.
+		expect(open.params.labels).toEqual({ 'herdr.seen': '0', 'herdr.space': 'sp1' });
+		expect((fresh.params.labels as Record<string, string>)['herdr.space']).toMatch(
+			/^sp[0-9a-f]{32}$/
+		);
+	});
+
+	it('puts a started agent where a terminal in that folder is now, and two quick starts together', async () => {
+		const client = new CoreClient(path);
+		const made = doc.spaces[0].folder;
+		doc.spaces[0].folder = '/home/u/old'; // where the space was made, since left
+		try {
+			calls.length = 0;
+			await client.startAgent('claude', '/home/u/repo', [], '');
+			await client.startAgent('claude', '/home/u/new', [], '');
+			await client.startAgent('claude', '/home/u/new', [], '');
+			const spaces = calls
+				.filter((c) => c.method === 'terminal.run')
+				.map((c) => (c.params.labels as Record<string, string>)['herdr.space']);
+			expect(spaces[0]).toBe('sp1');
+			expect(spaces[1]).toMatch(/^sp[0-9a-f]{32}$/);
+			expect(spaces[2]).toBe(spaces[1]);
+		} finally {
+			doc.spaces[0].folder = made;
+		}
+	});
+
 	it("starts an agent through the user's login shell, as a TUI pane would", async () => {
 		const client = new CoreClient(path);
 		calls.length = 0;
 		await client.startAgent('omp', '/home/u/repo', ['--cwd', '/home/u/repo'], '/usr/bin/fish');
-		expect(calls[0].params.argv).toEqual([
+		expect(calls.find((c) => c.method === 'terminal.run')?.params.argv).toEqual([
 			'/usr/bin/fish',
 			'-l',
 			'-i',
