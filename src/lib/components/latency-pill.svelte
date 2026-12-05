@@ -19,8 +19,9 @@
 	const DOT = { good: 'bg-ahead', slow: 'bg-status-working', unknown: 'bg-faint' } as const;
 	const tone = $derived(linkTone(linkStore.link));
 	const ms = $derived(linkStore.latest);
+	const stale = $derived(linkStore.stale);
 	const label = $derived(
-		`${linkLabel(linkStore.link)}${ms === undefined ? '' : `, ${ms} ms round trip`}`
+		`${linkLabel(linkStore.link)}${ms === undefined ? '' : `, ${ms} ms round trip`}${stale ? ', not answering now' : ''}`
 	);
 </script>
 
@@ -31,6 +32,11 @@
 	aria-label={label}
 	data-latency-pill
 >
-	<span class="h-1.5 w-1.5 shrink-0 rounded-full {DOT[tone]}" aria-hidden="true"></span>
-	<span class="tabular-nums" aria-hidden="true">{ms === undefined ? '…' : `${ms}ms`}</span>
+	<span
+		class="h-1.5 w-1.5 shrink-0 rounded-full {stale ? DOT.unknown : DOT[tone]}"
+		aria-hidden="true"
+	></span>
+	<span class="tabular-nums {stale ? 'text-faint' : ''}" aria-hidden="true"
+		>{ms === undefined ? '…' : `${ms}ms`}</span
+	>
 </a>

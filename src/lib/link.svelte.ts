@@ -20,10 +20,18 @@ let holders = 0;
 let timers: ReturnType<typeof setInterval>[] = [];
 let closing: ReturnType<typeof setTimeout> | undefined;
 let measuring = false;
+/** Rounds in a row that failed: after two the number on screen is greyed as old. */
+let misses = $state(0);
 
 async function ping(): Promise<number> {
 	const started = performance.now();
-	await fetch('/api/link/ping', { cache: 'no-store' });
+	const res = await fetch('/api/link/ping', {
+		cache: 'no-store',
+		// A request stuck on a phone in a tunnel must not hold up the next sample.
+		signal: AbortSignal.timeout(5000)
+	});
+	// A fast refusal (502 from tailscale serve, 421 from the bind guard) is not a round trip.
+	if (!res.ok) throw new Error(`ping answered ${res.status}`);
 	return performance.now() - started;
 }
 
@@ -33,8 +41,10 @@ async function measure() {
 	try {
 		const samples = [await ping(), await ping(), await ping()];
 		rtts = [...rtts.slice(-(KEEP - 1)), Math.round(median(samples))];
+		misses = 0;
 	} catch {
-		// Offline for a moment: the connection dot already says so.
+		// Offline or refused: the last number stays, greyed once it is old.
+		misses += 1;
 	} finally {
 		measuring = false;
 	}
@@ -66,6 +76,10 @@ export const linkStore = {
 	},
 	get latest(): number | undefined {
 		return rtts.at(-1);
+	},
+	/** The last number is old: two rounds in a row have failed since. */
+	get stale(): boolean {
+		return misses >= 2;
 	},
 	start() {
 		holders += 1;

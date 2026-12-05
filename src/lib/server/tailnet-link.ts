@@ -36,10 +36,12 @@ export function linkFrom(status: Status, clientIp: string): Link {
 
 /** Polled by an open settings page: one `tailscale status` call serves a few seconds. */
 const CACHE_MS = 2000;
-let cached: { at: number; status: Promise<Status> } | null = null;
+/** A failure is kept longer, so a broken `tailscale` is not started on every request. */
+const FAILED_MS = 10_000;
+let cached: { at: number; ttl: number; status: Promise<Status> } | null = null;
 
 function tailscaleStatus(): Promise<Status> {
-	if (cached && Date.now() - cached.at < CACHE_MS) return cached.status;
+	if (cached && Date.now() - cached.at < cached.ttl) return cached.status;
 	const status = new Promise<Status>((resolve, reject) => {
 		execFile(
 			'tailscale',
@@ -55,8 +57,11 @@ function tailscaleStatus(): Promise<Status> {
 			}
 		);
 	});
-	cached = { at: Date.now(), status };
-	status.catch(() => (cached = null));
+	cached = { at: Date.now(), ttl: CACHE_MS, status };
+	status.catch(() => {
+		// The 3 s timeout outlasts the 2 s cache: a newer call may own the slot by now.
+		if (cached?.status === status) cached = { at: Date.now(), ttl: FAILED_MS, status };
+	});
 	return status;
 }
 
@@ -66,7 +71,7 @@ export async function linkFor(clientIp: string): Promise<Link> {
 	} catch (error) {
 		const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
 		return {
-			path: bareIp(clientIp) === '127.0.0.1' ? 'local' : 'unknown',
+			path: ['127.0.0.1', '::1'].includes(bareIp(clientIp)) ? 'local' : 'unknown',
 			reason: missing ? 'tailscale is not installed here' : 'tailscale status failed'
 		};
 	}
