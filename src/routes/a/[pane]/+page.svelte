@@ -13,7 +13,7 @@
 	/** The upload route's per-file cap (`#lib/server/attachments`), which the page cannot import. */
 	const MAX_ATTACH_BYTES = 15 * 1024 * 1024;
 	import { prefs } from '#lib/prefs.svelte.js';
-	import { agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
+	import { activeMachine, agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
 	import {
 		shownChecked,
 		tickKey,
@@ -81,7 +81,7 @@
 	import { track } from '#lib/pending.svelte.js';
 	import { holdReload } from '#lib/reload-guard.svelte.js';
 	import { nextFollowing } from '#lib/follow.js';
-	import { swipeSequence } from '#lib/swipe-order.js';
+	import { onMachine, swipeSequence } from '#lib/swipe-order.js';
 	import { glideDuration, glidePosition } from '#lib/glide.js';
 	import { reduceMotion } from '#lib/motion.js';
 	import { showChrome, touchPoints } from '#lib/header-chrome.js';
@@ -2903,7 +2903,12 @@
 	 */
 	let tabSiblings = $state<string[]>([]);
 	let navigationTree = $state<import('#lib/types.js').WorkspaceNode[]>([]);
-	const swipeOrder = $derived(swipeSequence(order, navigationTree));
+	const swipeOrder = $derived(
+		swipeSequence(
+			order,
+			onMachine(navigationTree, activeMachine(store.agents, prefs.value.machineFilter))
+		)
+	);
 
 	function paneControlTarget(paneId: string): ControlTarget {
 		const machine = paneId.includes('~') ? paneId.slice(0, paneId.indexOf('~')) : '';

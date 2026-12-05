@@ -69,3 +69,18 @@ export function swipeSequence(
 	}
 	return ring;
 }
+
+/**
+ * The workspaces on the machine the list is narrowed to, for `swipeSequence`.
+ *
+ * A shell is not an agent, so the machine filter never reaches it through the
+ * agent order, and `swipeSequence` brings every shell along. Filtering the tree
+ * is what keeps a swipe from a filtered list off another machine's shells.
+ * `machine` is the label, as on the agents; null is every machine.
+ */
+export function onMachine<TWorkspace extends { machine: string }>(
+	workspaces: readonly TWorkspace[],
+	machine: string | null
+): readonly TWorkspace[] {
+	return machine === null ? workspaces : workspaces.filter((w) => w.machine === machine);
+}
