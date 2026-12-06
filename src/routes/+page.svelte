@@ -292,13 +292,16 @@
 			agent.picker?.multi && box?.checked !== undefined
 				? tickKey(agent.paneId, pickerKey(agent.picker), index)
 				: null;
-		if (tick && !queued) {
+		if (tick) {
 			const option = agent.picker?.options?.find((o) => o.index === index);
-			pendingTicks = withTick(
-				pendingTicks,
-				tick,
-				!shownChecked(pendingTicks, tick, option?.checked === true)
-			);
+			if (!queued)
+				pendingTicks = withTick(
+					pendingTicks,
+					tick,
+					!shownChecked(pendingTicks, tick, option?.checked === true)
+				);
+			// A queued tap's guess has waited out the send before it: restart its
+			// lapse now its own send is going out.
 			holds.hold(tick);
 		}
 		let sent = false;

@@ -1291,6 +1291,42 @@ test('multi-select Submit uses the verified submit operation, not the checkbox t
 	expect(state.keys).toEqual([]);
 });
 
+/**
+ * The lapse that takes back an unconfirmed tick must not run out while that
+ * tick's own send is going out. A tap queued behind a slow send used to keep
+ * the timer from its tap, so it lapsed partway through its own send.
+ */
+test('a queued checkbox tap keeps its tick while its own send is going out', async ({ page }) => {
+	const state = await fixture(page);
+	const boxes = [
+		{ index: 1, label: 'One', checked: false },
+		{ index: 2, label: 'Two', checked: false }
+	];
+	state.options = boxes;
+	state.multi = true;
+	await page.clock.install();
+	await openPane(page);
+	const box = (label: string) => page.locator('.zm-answers button', { hasText: label });
+	let releaseFirst!: () => void;
+	state.answerDelay = new Promise((resolve) => (releaseFirst = resolve));
+	await box('One').click();
+	await expect.poll(() => state.answers.length).toBe(1);
+	await box('Two').click();
+	await expect(box('Two')).toContainText('✓');
+
+	// The first send settles after 4 s, and the queued tap goes out behind it.
+	await page.clock.runFor(4_000);
+	let releaseSecond!: () => void;
+	state.answerDelay = new Promise((resolve) => (releaseSecond = resolve));
+	releaseFirst();
+	await expect.poll(() => state.answers.map((a) => a.index)).toEqual([1, 2]);
+
+	// 7 s after the tap, 3 s into its own send: still shown as ticked.
+	await page.clock.runFor(3_000);
+	await expect(box('Two')).toContainText('✓');
+	releaseSecond();
+});
+
 test('a stale conversation width cap cannot waste desktop space', async ({ page }) => {
 	const state = await fixture(page, { conversationWidth: 'comfortable' });
 	state.picker = false;
