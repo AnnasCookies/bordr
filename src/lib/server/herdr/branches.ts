@@ -117,8 +117,9 @@ export function parseRepo(text: string): BranchInfo['repo'] {
 	if (!common || !gitDir) return undefined;
 	return {
 		key: common,
-		// `<repo>/.git` is the common dir of a normal clone; its parent names the repo.
-		name: basename(common.endsWith('/.git') ? dirname(common) : common),
+		// `<repo>/.git` is the common dir of a normal clone, and `<repo>/.bare` of a bare
+		// clone kept beside its worktrees: the parent names the repo. `repo.git` is `repo`.
+		name: basename(/\/\.(git|bare)$/.test(common) ? dirname(common) : common).replace(/\.git$/, ''),
 		linked: gitDir !== common
 	};
 }
