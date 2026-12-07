@@ -68,10 +68,10 @@ it.skipIf(process.platform === 'win32').each([
 		herdr: false
 	},
 	{
-		args: ['--instance', 'dulce', '--session', 'dulce'],
-		name: 'bordr-dulce',
-		env: '.env.dulce',
-		session: 'dulce',
+		args: ['--instance', 'work', '--session', 'work'],
+		name: 'bordr-work',
+		env: '.env.work',
+		session: 'work',
 		herdr: false
 	}
 ])(

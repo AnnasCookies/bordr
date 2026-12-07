@@ -33,8 +33,8 @@ export interface Connection {
 /**
  * Which bordr this is, as a short stable name.
  *
- * One host can run several instances — this one runs `bordr` and
- * `bordr-dulce` side by side — and they share a user, so a per-user runtime
+ * One host can run several instances — `bordr` and a named one such as
+ * `bordr-work` side by side — as one user, so a per-user runtime
  * directory made their forwards collide: one instance's connect deleted the
  * `<machine>.sock` the other was using and cancelled its forward through the
  * shared control master. The data directory is what already makes an
