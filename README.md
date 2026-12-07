@@ -308,7 +308,15 @@ sudo systemctl restart bordr-dulce
 sudo tailscale serve --bg --https=7802 unix:/run/bordr-dulce/bordr.sock
 ```
 
-Named instances have separate sockets, state and published releases. They do not
+On core, `--session` names the core the instance drives (hc's `HC_SESSION`):
+`--session dulce` renders `/run/user/<uid>/herdr-core/dulce.sock`, a core of its
+own, which `HC_SESSION=dulce hc server start` starts once. Left out, the instance
+drives the default core alongside `bordr`.
+
+Named instances have separate sockets, state and published releases. They run
+as the `--user` they were installed for, so two instances for one user are
+separate workspaces, not separate accounts: each can read the other's files and
+herdr sockets. They do not
 authorise control of the shared herdr unit or implicitly load production `.env`
 values. Named installs and `--bordr-only` leave the herdr unit untouched; neither
 restarts or stops any agents. Keep each

@@ -151,9 +151,32 @@ it.skipIf(process.platform === 'win32').each([
 	// hc runs its own core; bordr must not install or be granted a herdr unit.
 	expect(existsSync(join(units, 'herdr-session.service'))).toBe(false);
 	expect(readFileSync(join(polkit, '50-bordr.rules'), 'utf8')).not.toContain('herdr-session');
-	expect(result.stdout).toContain('hc server start');
+	// No --session: core's own default session, never the TUI's `main`.
+	expect(result.stdout).toMatch(/^ {2}hc server start/m);
 	expect(result.stdout).not.toContain('herdr-session');
 });
+
+// A named instance on core drives its own core (HC_SESSION), not the default
+// one: a hard-coded default.sock once put bordr-dulce on the owner's core.
+it.skipIf(process.platform === 'win32')(
+	'points a named core instance at its own core session',
+	() => {
+		const { result, units, polkit } = generate(
+			['--instance', 'dulce', '--session', 'dulce', '--backend', 'core'],
+			{ tui: true, core: true }
+		);
+		expect(result.status).toBe(0);
+		const unit = readFileSync(join(units, 'bordr-dulce.service'), 'utf8');
+		expect(unit).toContain('Environment=HERDR_SOCKET=/run/user/0/herdr-core/dulce.sock');
+		expect(unit).not.toContain('herdr-core/default.sock');
+		expect(unit).toContain('Environment=HERDR_BACKEND=core');
+		expect(existsSync(join(units, 'herdr-session.service'))).toBe(false);
+		expect(readFileSync(join(polkit, '50-bordr-dulce.rules'), 'utf8')).not.toContain(
+			'herdr-session'
+		);
+		expect(result.stdout).toContain('HC_SESSION=dulce hc server start');
+	}
+);
 
 it.skipIf(process.platform === 'win32')(
 	'asks for --backend when both herdrs are installed and nobody can be asked',
