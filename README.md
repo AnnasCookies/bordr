@@ -297,7 +297,9 @@ herdr-core installed it asks, or, with no terminal to ask in, wants
 `--backend tui` or `--backend core`. On core it installs no herdr unit: `hc`
 runs its own core under your user manager, so run `hc server start` once as
 yourself (it turns on linger, so the core outlives your logout) and then
-`sudo systemctl enable --now bordr`.
+`sudo systemctl enable --now bordr`. On core, leave `--session main` out:
+`--session` names the core to drive, and plain `hc server start` starts the
+`default` one.
 
 For a second instance, give it a name and keep its environment in `.env.<name>`:
 

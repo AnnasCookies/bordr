@@ -98,6 +98,13 @@ if [ "$BACKEND" = core ]; then
   # dulce` onto the default core; only an override in .env.dulce hid it.
   SESSION="${SESSION:-default}"
   HERDR_SOCKET="/run/user/$(id -u "$TARGET_USER")/herdr-core/$SESSION.sock"
+  # Earlier releases ignored --session on core, so re-running an old command
+  # line (the quickstart's `--session main`) can now name a core that does not
+  # exist. Say so rather than install a unit that reports herdr as down.
+  if [ ! -S "$HERDR_SOCKET" ]; then
+    echo "warning: no herdr core is listening at $HERDR_SOCKET." >&2
+    echo "  Start it (see next steps), or leave --session out to drive the default core." >&2
+  fi
   # Core is not a unit of ours: Settings → System must not be granted one.
   HERDR_PERMISSION=""
 else

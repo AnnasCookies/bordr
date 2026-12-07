@@ -175,6 +175,11 @@ it.skipIf(process.platform === 'win32')(
 			'herdr-session'
 		);
 		expect(result.stdout).toContain('HC_SESSION=dulce hc server start');
+		// The fixture has no core running: re-running an old `--session main`
+		// command line must not silently move bordr to a core that is not there.
+		expect(result.stderr).toContain(
+			'no herdr core is listening at /run/user/0/herdr-core/dulce.sock'
+		);
 	}
 );
 
