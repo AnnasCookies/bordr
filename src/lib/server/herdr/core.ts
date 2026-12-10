@@ -540,6 +540,12 @@ export class CoreClient extends HerdrClient {
 		return result.machines ?? [];
 	}
 
+	/** The pid of this host's terminal's own program (stdin is the terminal); null for another machine's. */
+	async localPid(address: string): Promise<number | null> {
+		if (this.prefix || address.includes('/')) return null;
+		return (await this.terminal(address)).pid ?? null;
+	}
+
 	/** Whether this terminal is blocked right now, in the sense `agentStatus` gives the word. */
 	async isBlocked(address: string): Promise<boolean> {
 		return agentStatus(await this.terminal(this.prefix + address)) === 'blocked';

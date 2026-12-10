@@ -13,6 +13,7 @@ import { ensureConnection } from './connections';
 import { setCoreMachines } from './machines';
 import { formatPane, parsePane } from './address';
 import { promptWithPaneFallback } from './prompt-retry';
+import { looksLikePasswordPrompt, ttyAsksSecret } from './secret-prompt';
 import { parsePicker } from '../picker';
 import { readScopeFor, readState, seenStatus } from '../state-store';
 
@@ -406,6 +407,25 @@ export async function readVisible(paneId: string, expectedScope?: string): Promi
  * the same value `recent-unwrapped`. Sending the CLI form gets an
  * "unknown variant" error back from herdr.
  */
+/**
+ * Whether the pane is asking for a password right now: its terminal settings
+ * on this host, else (another machine, or unreadable) its last screen line.
+ */
+export async function paneAsksSecret(
+	address: string,
+	screen: string,
+	expectedScope?: string
+): Promise<boolean> {
+	const { machineId, paneId } = parsePane(address);
+	const herdr = await clientFor(machineId, expectedScope);
+	if (herdr instanceof CoreClient) {
+		const pid = await herdr.localPid(paneId).catch(() => null);
+		const asks = pid ? await ttyAsksSecret(pid) : null;
+		if (asks !== null) return asks;
+	}
+	return looksLikePasswordPrompt(screen);
+}
+
 export async function readPane(
 	address: string,
 	opts: { source?: 'visible' | 'recent' | 'recent_unwrapped'; lines?: number; ansi?: boolean } = {},

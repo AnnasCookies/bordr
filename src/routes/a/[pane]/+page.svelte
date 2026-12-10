@@ -260,6 +260,19 @@
 	const isShell = $derived(draft.startsWith('!'));
 
 	let textarea = $state<HTMLTextAreaElement | undefined>();
+	/**
+	 * Hidden input: by hand, or because the pane asks for a password. A phone
+	 * keyboard stops suggesting and learning only for a real password field,
+	 * so the box swaps to one. What is typed there lives only in `secretValue`:
+	 * never the saved draft, never an echo bubble, dropped if the send fails.
+	 */
+	let composerLocked = $state(false);
+	let secretValue = $state('');
+	const composerMasked = $derived(composerLocked || detail.secret === true);
+	$effect(() => {
+		if (!composerMasked) secretValue = '';
+		else if (dictating) stopDictation();
+	});
 	let terminalInput = $state<HTMLInputElement>();
 
 	/** Put typing where the newly selected pane expects it, without moving the transcript. */
@@ -658,6 +671,9 @@
 		if (draftPaneId !== paneId) {
 			draftPaneId = paneId;
 			draft = draftStore.load(paneId);
+			// A lock and a half-typed password belong to the pane they were for.
+			composerLocked = false;
+			secretValue = '';
 			return;
 		}
 		draftStore.schedule(paneId, draftValue);
@@ -2694,7 +2710,21 @@
 		return ok;
 	}
 
+	/** A password: typed as keystrokes then Enter, never a turn, never kept. */
+	async function sendSecret() {
+		const text = secretValue;
+		if (busy || !text) return;
+		const paneId = detail.paneId;
+		secretValue = '';
+		busy = true;
+		sendError = null;
+		if (await typeIntoQuestion(paneId, text)) await sendKeys(['enter'], paneId);
+		busy = false;
+		refreshSoon();
+	}
+
 	async function send() {
+		if (composerMasked) return sendSecret();
 		if (busy || (!draft.trim() && attachments.length === 0)) return;
 		if (draftNeedsSourceChoice) {
 			uncertain =
@@ -4266,12 +4296,34 @@
 								<Icon name="keyboard" size={19} />
 							</button>
 							<button
-								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
-								aria-label="Attach files"
-								onclick={() => fileInput?.click()}
+								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {composerMasked
+									? 'bg-blocked-bg text-blocked-ink'
+									: 'text-muted'}"
+								aria-label={!composerMasked
+									? 'Hide input'
+									: composerLocked
+										? 'Show input'
+										: 'Password prompt: input hidden'}
+								title={!composerMasked
+									? 'Hide what you type, for a password'
+									: composerLocked
+										? 'Input hidden: tap to show it again'
+										: 'Asking for a password: input is hidden and not saved'}
+								aria-pressed={composerMasked}
+								onclick={() => (composerLocked = !composerLocked)}
 							>
-								<Icon name="paperclip" size={19} />
+								<Icon name="lock" size={19} />
 							</button>
+							<!-- No files or dictation for a password. -->
+							{#if !composerMasked}
+								<button
+									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+									aria-label="Attach files"
+									onclick={() => fileInput?.click()}
+								>
+									<Icon name="paperclip" size={19} />
+								</button>
+							{/if}
 							<!--
 							No `accept`. With `image/*` Android offers the camera and the
 							gallery only; with nothing it offers its whole chooser — camera,
@@ -4302,31 +4354,51 @@
 							be the name: it moves with the pane's state, and a placeholder
 							disappears the moment you type into it.
 						-->
-							<textarea
-								data-draft-saved
-								bind:this={textarea}
-								bind:value={draft}
-								onfocus={holdComposerRefresh}
-								oninput={holdComposerRefresh}
-								onblur={onComposerBlur}
-								onkeydown={onKeydown}
-								onpaste={onPaste}
-								rows="1"
-								aria-label="Message"
-								autocapitalize={shellKeyboard ? 'off' : undefined}
-								autocomplete={shellKeyboard ? 'off' : undefined}
-								spellcheck={shellKeyboard ? false : undefined}
-								{...shellKeyboard ? { autocorrect: 'off' } : {}}
-								placeholder={isShell
-									? 'Runs on the host…'
-									: detail.picker
-										? writeIn
-											? 'Type your answer, then send…'
-											: 'Type into the question…'
-										: 'Type a reply…'}
-								class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
-							></textarea>
-							{#if speechSupported}
+							{#if composerMasked}
+								<input
+									type="password"
+									bind:value={secretValue}
+									onfocus={holdComposerRefresh}
+									oninput={holdComposerRefresh}
+									onblur={onComposerBlur}
+									onkeydown={(e) => {
+										if (e.key === 'Enter' && !e.isComposing) {
+											e.preventDefault();
+											void send();
+										}
+									}}
+									autocomplete="off"
+									aria-label="Password for this pane"
+									placeholder="password, not saved"
+									class="min-w-0 flex-1 bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+								/>
+							{:else}
+								<textarea
+									data-draft-saved
+									bind:this={textarea}
+									bind:value={draft}
+									onfocus={holdComposerRefresh}
+									oninput={holdComposerRefresh}
+									onblur={onComposerBlur}
+									onkeydown={onKeydown}
+									onpaste={onPaste}
+									rows="1"
+									aria-label="Message"
+									autocapitalize={shellKeyboard ? 'off' : undefined}
+									autocomplete={shellKeyboard ? 'off' : undefined}
+									spellcheck={shellKeyboard ? false : undefined}
+									{...shellKeyboard ? { autocorrect: 'off' } : {}}
+									placeholder={isShell
+										? 'Runs on the host…'
+										: detail.picker
+											? writeIn
+												? 'Type your answer, then send…'
+												: 'Type into the question…'
+											: 'Type a reply…'}
+									class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+								></textarea>
+							{/if}
+							{#if speechSupported && !composerMasked}
 								{#if dictating}
 									<button
 										class="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
@@ -4355,8 +4427,9 @@
 								{/if}
 							{/if}
 							<button
-								class="tap-44 tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
-								attachments.length > 0
+								class="tap-44 tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {(composerMasked
+									? secretValue
+									: draft.trim()) || attachments.length > 0
 									? 'bg-working'
 									: 'bg-idle-rail'}"
 								aria-label="Send"

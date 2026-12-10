@@ -3,6 +3,7 @@ import { readScopeFor } from '#lib/server/state-store.js';
 import { error } from '@sveltejs/kit';
 import {
 	clientFor,
+	paneAsksSecret,
 	rawAgent,
 	rawPane,
 	readPane,
@@ -356,8 +357,12 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		suggestion = suggestionFrom(ansiVisible);
 	}
 
+	// Whether it is asking for a password, so the composer can hide what is typed.
+	const secret = await paneAsksSecret(params.pane, visible).catch(() => false);
+
 	const payload = {
 		...summary,
+		secret,
 		// The agent's directory wins over the pane's for everything the detail
 		// view shows; `paneCwd` keeps the shell's, which is what a key sent to
 		// the terminal would actually run in.

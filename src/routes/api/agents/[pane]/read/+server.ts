@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
-import { HerdrRequestError, readPane } from '#lib/server/herdr/index.js';
+import { HerdrRequestError, paneAsksSecret, readPane } from '#lib/server/herdr/index.js';
 import { cleanSnapshot } from '#lib/server/snapshot.js';
+import { stripAnsi } from '#lib/ansi.js';
 import type { RequestHandler } from './$types';
 
 const MAX_LINES = 20_000;
@@ -27,7 +28,12 @@ export const GET: RequestHandler = async ({ params, url }) => {
 	try {
 		const raw = await readPane(params.pane, { source, lines, ansi });
 		const text = ansi ? raw : cleanSnapshot(raw);
-		return json({ text, lines, atTop: text.split('\n').length < lines });
+		// Asked for by the terminal view only: it masks its input while true.
+		const secret =
+			url.searchParams.get('secret') === '1'
+				? await paneAsksSecret(params.pane, ansi ? stripAnsi(raw) : raw).catch(() => false)
+				: undefined;
+		return json({ text, lines, atTop: text.split('\n').length < lines, secret });
 	} catch (e) {
 		// herdr refuses deep scrollback while an agent holds the alternate
 		// screen (agent_not_idle). Fall back to the visible screenful rather

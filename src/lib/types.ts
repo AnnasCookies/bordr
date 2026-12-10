@@ -82,6 +82,8 @@ export interface AgentSummary {
 }
 
 export interface AgentDetail extends AgentSummary {
+	/** The pane is asking for a password: the composer becomes a password field. */
+	secret?: boolean;
 	/**
 	 * The pane's own cwd, as herdr reports it — where a key sent to the
 	 * terminal would actually run.
