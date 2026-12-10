@@ -128,7 +128,11 @@ async function treeFor(
 			// pane opened in ~ and then cd'd into a repo still reported ~ — which
 			// left the workspace's branch blank and its pane chip labelled "tony".
 			cwd: String(raw.foreground_cwd || raw.cwd || ''),
-			focused: raw.focused === true
+			focused: raw.focused === true,
+			...(raw.name ? { name: String(raw.name) } : {}),
+			...(raw.parent_pane_id && raw.parent_pane_id !== raw.pane_id
+				? { parentPaneId: formatPane(machineId, String(raw.parent_pane_id)) }
+				: {})
 		};
 		const list = byTab.get(node.tabId);
 		if (list) list.push(node);
@@ -189,6 +193,13 @@ async function treeFor(
 		node.branch = info.branch;
 		node.ahead = info.ahead;
 		node.behind = info.behind;
+		// Herdr's own word on worktrees wins. Core says nothing, so git fills in.
+		if (!node.worktree && info.repo)
+			node.worktree = {
+				repoKey: info.repo.key,
+				repoName: info.repo.name,
+				linked: info.repo.linked
+			};
 	}
 	return nodes;
 }

@@ -281,6 +281,9 @@ export function toSummary(
 		),
 		cwd: String(raw.cwd ?? ''),
 		seq,
+		...(raw.parent_pane_id && raw.parent_pane_id !== raw.pane_id
+			? { parentPaneId: formatPane(machineId, String(raw.parent_pane_id)) }
+			: {}),
 		...(machineId && scope ? { readScope: scope } : {}),
 		workspaceId: readdress(bareWorkspace),
 		workspaceLabel: workspaceLabel && !/^\d+$/.test(workspaceLabel) ? workspaceLabel : '',

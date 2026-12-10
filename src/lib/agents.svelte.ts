@@ -15,6 +15,12 @@ export interface CompatInfo {
 
 export function createAgentStore() {
 	let agents = $state<AgentSummary[]>([]);
+	/**
+	 * When each pane's status last changed, as this page saw it. Herdr's
+	 * priority order uses it after rank. A pane that has not changed since the
+	 * page loaded has no entry and sorts after one that has, then by seq.
+	 */
+	let changedAt = $state<Record<string, number>>({});
 	let read = $state<Record<string, number>>({});
 	let compat = $state<CompatInfo | null>(null);
 	let lastSeen = $state(0);
@@ -96,7 +102,16 @@ export function createAgentStore() {
 		// window is a fault, not a slow start.
 		armGrace();
 		source.addEventListener('agents', (e) => {
-			agents = JSON.parse((e as MessageEvent).data) as AgentSummary[];
+			const next = JSON.parse((e as MessageEvent).data) as AgentSummary[];
+			const was: Record<string, string> = Object.fromEntries(
+				agents.map((a) => [a.paneId, a.status])
+			);
+			const moved = next.filter((a) => was[a.paneId] !== undefined && was[a.paneId] !== a.status);
+			if (moved.length) {
+				const at = Date.now();
+				changedAt = { ...changedAt, ...Object.fromEntries(moved.map((a) => [a.paneId, at])) };
+			}
+			agents = next;
 			remember('agents', cachedAgents(agents));
 			heard();
 			backoff = 1000;
@@ -148,6 +163,9 @@ export function createAgentStore() {
 	}
 
 	return {
+		get changedAt() {
+			return changedAt;
+		},
 		get agents() {
 			return agents;
 		},
@@ -232,6 +250,9 @@ const GRACE_MS = 2000;
 export const agentStore = {
 	// Getters are delegated, never spread: `{...shared}` would read each one
 	// once and copy the value, freezing the list at whatever it held.
+	get changedAt() {
+		return shared.changedAt;
+	},
 	get agents() {
 		return shared.agents;
 	},

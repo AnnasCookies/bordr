@@ -98,6 +98,21 @@ export type SoundAlerts = 'off' | 'attention' | 'all';
 /** How a status shows in the sidebar — herdr's own `status_indicators`. */
 export type StatusIndicators = 'dot' | 'symbol' | 'text';
 
+/** How far each area can be scaled, in percent, and the step a slider moves in. */
+export const SCALE_MIN = 100;
+export const SCALE_MAX = 200;
+export const SCALE_STEP = 5;
+
+/** The home list: a card per agent, or a line per agent like Herdr's list. */
+export type HomeView = 'cards' | 'rows';
+
+/** The side list: both sections, or just one with the whole panel. */
+export type TreeShow = 'both' | 'spaces' | 'agents';
+/** A row's detail: compact is one line, normal adds what the agent is doing. */
+export type TreeDetail = 'normal' | 'compact';
+/** Agents an agent started: under it, mixed in at the top, or left out. */
+export type TreeKids = 'nested' | 'flat' | 'hidden';
+
 /**
  * Where a harness's own colour lands on its bubble.
  *
@@ -189,6 +204,24 @@ export interface Prefs {
 	 */
 	harnessAccent: HarnessAccent;
 	statusIndicators: StatusIndicators;
+	/** Herdr's section names and order, status colours and marks, instead of bordr's own. */
+	herdrLook: boolean;
+	/**
+	 * How big each area is drawn, in percent: text, padding and icons together,
+	 * so a bigger button never leaves a small word in a big box.
+	 */
+	scaleAnswers: number;
+	scaleComposer: number;
+	scaleHeader: number;
+	scaleMenu: number;
+	scaleOther: number;
+	/** Which sections of the side list are shown. */
+	treeShow: TreeShow;
+	homeView: HomeView;
+	treeDetail: TreeDetail;
+	treeKids: TreeKids;
+	/** Show the plain shells an agent started (`>_ ci-2546`) under it. */
+	showShells: boolean;
 	soundAlerts: SoundAlerts;
 	/** Collapse a run of tool-only turns into one expandable group. */
 	groupTools: boolean;
@@ -348,6 +381,17 @@ export const DEFAULTS: Prefs = {
 	showThinking: true,
 	harnessAccent: 'edge',
 	statusIndicators: 'dot',
+	herdrLook: false,
+	scaleAnswers: 100,
+	scaleComposer: 100,
+	scaleHeader: 100,
+	scaleMenu: 100,
+	scaleOther: 100,
+	treeShow: 'both',
+	homeView: 'cards',
+	treeDetail: 'normal',
+	treeKids: 'nested',
+	showShells: true,
 	soundAlerts: 'attention',
 	groupTools: true,
 	bubbleFill: false,
@@ -437,6 +481,20 @@ const HEADER_MODELS: HeaderModel[] = ['off', 'model', 'model-effort'];
 const CLOCKS: ClockFormat[] = ['auto', 'h24', 'h12'];
 const ACCENTS: HarnessAccent[] = ['edge', 'tint', 'fill', 'off'];
 const INDICATORS: StatusIndicators[] = ['dot', 'symbol', 'text'];
+/** What the first size setting (normal, large, huge) means as a percentage. */
+const LEGACY_SCALE: Record<string, number> = { normal: 100, large: 125, huge: 150 };
+
+function scale(value: unknown, legacy: unknown): number {
+	const n =
+		typeof value === 'number' && Number.isFinite(value)
+			? value
+			: (LEGACY_SCALE[String(legacy)] ?? 100);
+	return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(n / SCALE_STEP) * SCALE_STEP));
+}
+const HOME_VIEWS: HomeView[] = ['cards', 'rows'];
+const TREE_SHOWS: TreeShow[] = ['both', 'spaces', 'agents'];
+const TREE_DETAILS: TreeDetail[] = ['normal', 'compact'];
+const TREE_KIDS: TreeKids[] = ['nested', 'flat', 'hidden'];
 const SOUNDS: SoundAlerts[] = ['off', 'attention', 'all'];
 const FILL_STYLES: FillStyle[] = ['solid', 'gradient'];
 const GRADIENT_ENDS: GradientEnd[] = ['auto', 'harness', 'custom'];
@@ -477,6 +535,8 @@ export function normalisePrefs(raw: unknown): Prefs {
 	if (typeof raw !== 'object' || raw === null) return { ...DEFAULTS };
 	const stored = raw as Partial<Record<keyof Prefs, unknown>>;
 	const size = Number(stored.monoSize);
+	// The first size setting, kept only to carry it over to the scales.
+	const legacyTap = (raw as { tapSize?: unknown }).tapSize;
 	return {
 		v: VERSION,
 		groupBy: pick(stored.groupBy, GROUPS, DEFAULTS.groupBy),
@@ -507,6 +567,17 @@ export function normalisePrefs(raw: unknown): Prefs {
 		showThinking: bool(stored.showThinking, bool(stored.showWork, DEFAULTS.showThinking)),
 		harnessAccent: pick(stored.harnessAccent, ACCENTS, DEFAULTS.harnessAccent),
 		statusIndicators: pick(stored.statusIndicators, INDICATORS, DEFAULTS.statusIndicators),
+		herdrLook: bool(stored.herdrLook, DEFAULTS.herdrLook),
+		scaleAnswers: scale(stored.scaleAnswers, legacyTap),
+		scaleComposer: scale(stored.scaleComposer, legacyTap),
+		scaleHeader: scale(stored.scaleHeader, legacyTap),
+		scaleMenu: scale(stored.scaleMenu, legacyTap),
+		scaleOther: scale(stored.scaleOther, legacyTap),
+		treeShow: pick(stored.treeShow, TREE_SHOWS, DEFAULTS.treeShow),
+		homeView: pick(stored.homeView, HOME_VIEWS, DEFAULTS.homeView),
+		treeDetail: pick(stored.treeDetail, TREE_DETAILS, DEFAULTS.treeDetail),
+		treeKids: pick(stored.treeKids, TREE_KIDS, DEFAULTS.treeKids),
+		showShells: bool(stored.showShells, DEFAULTS.showShells),
 		soundAlerts: pick(stored.soundAlerts, SOUNDS, DEFAULTS.soundAlerts),
 		groupTools: bool(stored.groupTools, DEFAULTS.groupTools),
 		bubbleFill: bool(stored.bubbleFill, DEFAULTS.bubbleFill),

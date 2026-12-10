@@ -137,6 +137,22 @@
 	 * background behind the app, so a themed wrapper alone leaves the overscroll
 	 * area and the address bar showing the wrong colour.
 	 */
+	// How big each area is drawn, as the numbers the stylesheet zooms by.
+	$effect(() => {
+		const root = document.documentElement.style;
+		const { scaleAnswers, scaleComposer, scaleHeader, scaleMenu, scaleOther } = prefs.value;
+		root.setProperty('--s-answers', String(scaleAnswers / 100));
+		root.setProperty('--s-composer', String(scaleComposer / 100));
+		root.setProperty('--s-header', String(scaleHeader / 100));
+		root.setProperty('--s-menu', String(scaleMenu / 100));
+		root.setProperty('--s-other', String(scaleOther / 100));
+	});
+
+	// Herdr's status colours are scoped to this attribute in layout.css.
+	$effect(() => {
+		document.documentElement.dataset.look = prefs.value.herdrLook ? 'herdr' : 'bordr';
+	});
+
 	$effect(() => {
 		const dark = prefs.resolvedTheme === 'dark';
 		// Both classes are stamped: `.light` is what tells the pre-hydration

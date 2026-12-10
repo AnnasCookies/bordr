@@ -512,6 +512,8 @@ export class CoreClient extends HerdrClient {
 			state_change_seq: t.turn ?? 0,
 			...(session ? { agent_session: { value: session } } : {}),
 			name: t.name ?? '',
+			// Who started it, so the sidebar can nest sub-agents under their parent.
+			...(t.parent ? { parent_pane_id: t.parent } : {}),
 			terminal_title: t.title ?? '',
 			terminal_title_stripped: t.title ?? '',
 			cwd: t.cwd ?? '',

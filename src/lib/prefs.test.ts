@@ -151,3 +151,63 @@ describe('normalisePrefs: bubble colours', () => {
 		}
 	});
 });
+
+describe('scale settings', () => {
+	const keys = ['scaleAnswers', 'scaleComposer', 'scaleHeader', 'scaleMenu', 'scaleOther'] as const;
+
+	it('default to 100 each', () => {
+		const p = normalisePrefs(null);
+		expect(keys.map((k) => p[k])).toEqual([100, 100, 100, 100, 100]);
+	});
+
+	it('keep a valid value, rounded to the slider step', () => {
+		expect(normalisePrefs({ scaleAnswers: 150 }).scaleAnswers).toBe(150);
+		expect(normalisePrefs({ scaleAnswers: 137 }).scaleAnswers).toBe(135);
+	});
+
+	it('clamp to the range and ignore what is not a number', () => {
+		expect(normalisePrefs({ scaleMenu: 400 }).scaleMenu).toBe(200);
+		expect(normalisePrefs({ scaleMenu: 10 }).scaleMenu).toBe(100);
+		expect(normalisePrefs({ scaleMenu: 'big' }).scaleMenu).toBe(100);
+		expect(normalisePrefs({ scaleMenu: NaN }).scaleMenu).toBe(100);
+	});
+
+	it('turns the old Normal, Large and Huge setting into scales, until a slider is set', () => {
+		expect(normalisePrefs({ tapSize: 'large' }).scaleHeader).toBe(125);
+		expect(normalisePrefs({ tapSize: 'huge' }).scaleComposer).toBe(150);
+		expect(normalisePrefs({ tapSize: 'normal' }).scaleOther).toBe(100);
+		expect(normalisePrefs({ tapSize: 'huge', scaleHeader: 110 }).scaleHeader).toBe(110);
+	});
+});
+
+describe('view settings', () => {
+	it('start as they were: both lists, normal rows, agents nested, cards', () => {
+		const p = normalisePrefs(null);
+		expect([p.treeShow, p.treeDetail, p.treeKids, p.showShells, p.homeView]).toEqual([
+			'both',
+			'normal',
+			'nested',
+			true,
+			'cards'
+		]);
+	});
+
+	it('keep a valid choice and fall back on one it does not know', () => {
+		const p = normalisePrefs({
+			treeShow: 'agents',
+			treeDetail: 'compact',
+			treeKids: 'flat',
+			showShells: false,
+			homeView: 'rows'
+		});
+		expect([p.treeShow, p.treeDetail, p.treeKids, p.showShells, p.homeView]).toEqual([
+			'agents',
+			'compact',
+			'flat',
+			false,
+			'rows'
+		]);
+		const bad = normalisePrefs({ treeShow: 'none', treeKids: 3, homeView: 'grid' });
+		expect([bad.treeShow, bad.treeKids, bad.homeView]).toEqual(['both', 'nested', 'cards']);
+	});
+});
