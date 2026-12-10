@@ -13,6 +13,7 @@ import { activeConnections, connectionKey, ensureConnection } from './connection
 import { setCoreMachines, type Machine } from './machines';
 import { formatPane, parsePane } from './address';
 import { promptWithPaneFallback } from './prompt-retry';
+import { looksLikePasswordPrompt, ttyAsksSecret } from './secret-prompt';
 import { parsePicker } from '../picker';
 import { readScopeFor, readState, seenStatus } from '../state-store';
 
@@ -499,6 +500,25 @@ export async function readVisible(paneId: string, expectedScope?: string): Promi
  * the same value `recent-unwrapped`. Sending the CLI form gets an
  * "unknown variant" error back from herdr.
  */
+/**
+ * Whether the pane is asking for a password right now: its terminal settings
+ * on this host, else (another machine, or unreadable) its last screen line.
+ */
+export async function paneAsksSecret(
+	address: string,
+	screen: string,
+	expectedScope?: string
+): Promise<boolean> {
+	const { machineId, paneId } = parsePane(address);
+	const herdr = await clientFor(machineId, expectedScope);
+	if (herdr instanceof CoreClient) {
+		const pid = await herdr.localPid(paneId).catch(() => null);
+		const asks = pid ? await ttyAsksSecret(pid) : null;
+		if (asks !== null) return asks;
+	}
+	return looksLikePasswordPrompt(screen);
+}
+
 export async function readPane(
 	address: string,
 	opts: { source?: 'visible' | 'recent' | 'recent_unwrapped'; lines?: number; ansi?: boolean } = {},
@@ -603,6 +623,24 @@ async function refuseOpenDialog(address: string, expectedScope?: string): Promis
 }
 
 /**
+ * A send herdr took but did not confirm in time. Core holds a send while the
+ * terminal has a half-typed line, so it often lands later. Only the send of
+ * the text itself becomes this: a timeout before it (the dialog check, the
+ * agent lookup, the `!` keystroke) means nothing went out.
+ */
+export class SendNotConfirmedError extends Error {}
+
+async function sendingText(call: Promise<unknown>): Promise<void> {
+	try {
+		await call;
+	} catch (e) {
+		if (e instanceof Error && /request timed out/.test(e.message))
+			throw new SendNotConfirmedError(e.message, { cause: e });
+		throw e;
+	}
+}
+
+/**
  * Sent straight away. A settle here (waiting for the screen to hold still
  * before typing) cost every message a second on a still screen and up to
  * eight on a busy one, for a window that only exists in the seconds after
@@ -640,17 +678,17 @@ export async function promptAgent(
 		// Core holds a paste for ~3 s after anyone types, and the `!` was typing.
 		// Typed keystrokes are not held, so the command goes the same way.
 		if (herdr instanceof CoreClient) {
-			await herdr.request('pane.send_text', { pane_id: paneId, text: `${text}\r` });
+			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text: `${text}\r` }));
 			return;
 		}
 	}
 	try {
 		const registration = await rawAgent(address).catch(() => null);
 		await promptWithPaneFallback({
-			sendNamed: () => herdr.request('agent.prompt', { target: paneId, text }),
+			sendNamed: () => sendingText(herdr.request('agent.prompt', { target: paneId, text })),
 			sendPane: async () => {
-				await herdr.request('pane.send_text', { pane_id: paneId, text });
-				await herdr.request('pane.send_keys', { pane_id: paneId, keys: ['enter'] });
+				await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text }));
+				await sendingText(herdr.request('pane.send_keys', { pane_id: paneId, keys: ['enter'] }));
 			},
 			launchPending: registration?.launch_pending === true
 		});
@@ -658,8 +696,8 @@ export async function promptAgent(
 		// A shell pane has no agent to prompt; typing the line and pressing
 		// enter is the same gesture, and is what the key strip already does.
 		if (e instanceof Error && /agent target .* not found/.test(e.message)) {
-			await herdr.request('pane.send_text', { pane_id: paneId, text });
-			await herdr.request('pane.send_keys', { pane_id: paneId, keys: ['enter'] });
+			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text }));
+			await sendingText(herdr.request('pane.send_keys', { pane_id: paneId, keys: ['enter'] }));
 			return;
 		}
 		throw e;

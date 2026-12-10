@@ -14,16 +14,19 @@
 		sectionLabel,
 		pickerKey,
 		rollupCounts,
+		shownCount,
 		type AnsweredMark
 	} from '#lib/grouping.js';
 	import { harnessText, STATUS_INK, STATUS_RAIL } from '#lib/theme.js';
 	import AgentRow from '#lib/components/agent-row.svelte';
 	import {
 		shownChecked,
+		drainTicks,
+		tickHolds,
 		tickKey,
-		TICK_HOLD_MS,
 		withoutTick,
 		withTick,
+		type QueuedTick,
 		type PendingTicks
 	} from '#lib/optimistic-ticks.js';
 	import ChildRow from '#lib/components/child-row.svelte';
@@ -197,10 +200,7 @@
 		)
 	);
 	/** How many rows the lit badge is hiding, for the strip's clear line. */
-	const hidden = $derived(
-		store.agents.length -
-			(split.blocked.length + split.groups.reduce((n, g) => n + g.agents.length, 0))
-	);
+	const hidden = $derived(Math.max(0, store.agents.length - shownCount(split)));
 	const rollup = $derived(rollupCounts(store.agents));
 
 	function unread(agent: AgentSummary): boolean {
@@ -230,7 +230,9 @@
 	}
 
 	/** Boxes tapped while an earlier tick was still going out, in tap order. */
-	let tickQueue = $state<Array<{ agent: AgentSummary; index: number }>>([]);
+	let tickQueue = $state<QueuedTick[]>([]);
+	/** A tick the server never confirms must not leave a guess on screen. */
+	const holds = tickHolds((key) => (pendingTicks = withoutTick(pendingTicks, key)));
 
 	async function answer(agent: AgentSummary, index: number, queued = false) {
 		const box = agent.picker?.options?.find((o) => o.index === index);
@@ -241,14 +243,15 @@
 			!queued
 		) {
 			// Another box while one is going out: shown now, sent after it, in order.
-			const key = tickKey(agent.paneId, pickerKey(agent.picker), index);
+			const dialog = pickerKey(agent.picker);
+			const key = tickKey(agent.paneId, dialog, index);
 			pendingTicks = withTick(
 				pendingTicks,
 				key,
 				!shownChecked(pendingTicks, key, box.checked === true)
 			);
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, key)), TICK_HOLD_MS);
-			tickQueue = [...tickQueue, { agent, index }];
+			holds.hold(key);
+			tickQueue = [...tickQueue, { paneId: agent.paneId, dialog, index }];
 			return;
 		}
 		// A second tap while the first is in flight sends a SECOND keystroke to a
@@ -270,8 +273,7 @@
 				tick,
 				!shownChecked(pendingTicks, tick, option?.checked === true)
 			);
-			// An answer the server never confirms must not leave a guess on screen.
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+			holds.hold(tick);
 		}
 		let sent = false;
 		try {
@@ -322,22 +324,30 @@
 		}
 		// Only a tick that never left is taken back at once; one that did stays
 		// until the screen agrees or the hold lapses.
-		if (tick && !sent) pendingTicks = withoutTick(pendingTicks, tick);
+		if (tick && !sent) {
+			holds.release(tick);
+			pendingTicks = withoutTick(pendingTicks, tick);
+		}
+		// The lapse runs from the send settling, not from the tap.
+		if (tick && sent) holds.hold(tick);
 		answering = '';
 		answeringIndex = -1;
-		const next = sent ? tickQueue.find((q) => q.agent.paneId === agent.paneId) : undefined;
-		if (next) {
-			tickQueue = tickQueue.filter((q) => q !== next);
-			void answer(next.agent, next.index, true);
-		} else {
-			for (const q of tickQueue.filter((q) => q.agent.paneId === agent.paneId)) {
-				pendingTicks = withoutTick(
-					pendingTicks,
-					tickKey(q.agent.paneId, pickerKey(q.agent.picker), q.index)
-				);
-			}
-			tickQueue = tickQueue.filter((q) => q.agent.paneId !== agent.paneId);
+		// Only a tap made on the question now on screen goes next; the agent is
+		// read fresh, not from when the tap was queued.
+		const current = store.agents.find((a) => a.paneId === agent.paneId);
+		const drained = drainTicks(
+			tickQueue,
+			agent.paneId,
+			sent && current?.picker ? pickerKey(current.picker) : null
+		);
+		tickQueue = drained.queue;
+		for (const q of drained.dropped) {
+			const key = tickKey(q.paneId, q.dialog, q.index);
+			holds.release(key);
+			pendingTicks = withoutTick(pendingTicks, key);
 		}
+		for (const q of drained.queue) holds.hold(tickKey(q.paneId, q.dialog, q.index));
+		if (drained.next && current) void answer(current, drained.next.index, true);
 	}
 
 	const GROUP_CHIPS: Array<{ v: GroupBy; l: string }> = [

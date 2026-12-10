@@ -548,13 +548,22 @@ export function spaceInitial(name: string): string {
 /**
  * A family cut down to the members you want, with the tree marks redone: who is
  * last under its parent and how many each one still has below it. The root is
- * always kept.
+ * always kept. What sat under a dropped member moves up to the nearest kept
+ * one, so an agent under a hidden shell hangs off the shell's parent rather
+ * than sitting two levels in under a row with nothing to fold.
  */
 export function trimFamily<T extends FamilyPane>(
 	members: AgentFamily<T>['members'],
 	keep: (member: AgentFamily<T>['members'][number]) => boolean
 ): AgentFamily<T>['members'] {
-	const kept = members.filter((m, i) => i === 0 || keep(m));
+	const ancestors: { depth: number; kept: boolean }[] = [];
+	const kept: AgentFamily<T>['members'] = [];
+	members.forEach((m, i) => {
+		while (ancestors.length && ancestors.at(-1)!.depth >= m.depth) ancestors.pop();
+		const keepIt = i === 0 || keep(m);
+		if (keepIt) kept.push({ ...m, depth: ancestors.filter((a) => a.kept).length });
+		ancestors.push({ depth: m.depth, kept: keepIt });
+	});
 	return kept.map((m, i) => {
 		let kids = 0;
 		let last = true;
@@ -569,4 +578,26 @@ export function trimFamily<T extends FamilyPane>(
 		}
 		return { ...m, kids, last };
 	});
+}
+
+/** The members still on show: none under a folded member, at any depth. */
+export function unfolded<T extends FamilyPane>(
+	members: AgentFamily<T>['members'],
+	folded: { has(paneId: string): boolean }
+): AgentFamily<T>['members'] {
+	const ancestors: { depth: number; folded: boolean }[] = [];
+	return members.filter((m) => {
+		while (ancestors.length && ancestors.at(-1)!.depth >= m.depth) ancestors.pop();
+		const show = !ancestors.some((a) => a.folded);
+		ancestors.push({ depth: m.depth, folded: folded.has(m.pane.paneId) });
+		return show;
+	});
+}
+
+/** Rows a partition shows: an agent nested under its parent is shown, not hidden. */
+export function shownCount(split: { blocked: unknown[]; groups: AgentGroup[] }): number {
+	return split.groups.reduce(
+		(n, g) => n + g.agents.length + Object.values(g.kids ?? {}).reduce((k, l) => k + l.length, 0),
+		split.blocked.length
+	);
 }

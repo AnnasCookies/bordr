@@ -8,19 +8,43 @@
 	import { agentStore } from '#lib/agents.svelte.js';
 	import ConnectionBanner, { type Connection } from '#lib/components/connection-banner.svelte';
 	import TabBar from '#lib/components/tab-bar.svelte';
+	import { linkLabel, type Link } from '#lib/link.js';
+	import { linkStore } from '#lib/link.svelte.js';
 
 	const store = agentStore;
 	/** Ticks so the "last event" age counts up rather than freezing on load. */
 	let now = $state(Date.now());
 
+	/** How this device reaches the bordr machine, and how long a round trip takes. */
+	const link = $derived(linkStore.link);
+	const rtts = $derived(linkStore.rtts);
+	const latest = $derived(linkStore.latest);
+	const best = $derived(rtts.length ? Math.min(...rtts) : undefined);
+	const worst = $derived(rtts.length ? Math.max(...rtts) : undefined);
+
 	onMount(() => {
 		store.start();
 		const timer = setInterval(() => (now = Date.now()), 1000);
+		linkStore.start();
+		// The header pill asks for the path every 30 seconds; this page is
+		// where you come to watch it, so it asks more often while open.
+		void linkStore.refresh();
+		const looker = setInterval(() => void linkStore.refresh(), 10_000);
 		return () => {
 			clearInterval(timer);
+			clearInterval(looker);
+			linkStore.stop();
 			store.stop();
 		};
 	});
+
+	const LINK_DOT: Record<Link['path'], string> = {
+		direct: 'bg-ahead',
+		'peer-relay': 'bg-status-working',
+		relay: 'bg-status-working',
+		local: 'bg-ahead',
+		unknown: 'bg-faint'
+	};
 
 	const DOT: Record<Connection, string> = {
 		live: 'bg-done',
@@ -99,6 +123,61 @@
 			<main
 				class="mx-auto w-full max-w-3xl flex-1 space-y-5 px-4 pt-3 pb-24 lg:mx-0 lg:px-6 lg:pb-8"
 			>
+				<section
+					class="overflow-hidden rounded-xl border border-hairline bg-card"
+					aria-label="Link to the bordr machine"
+				>
+					<div class="flex items-center gap-2.5 border-b border-hairline px-3.5 py-3">
+						<span
+							class="h-2.5 w-2.5 shrink-0 rounded-full {link ? LINK_DOT[link.path] : 'bg-faint'}"
+						></span>
+						<span class="min-w-0 flex-1 truncate text-[17px] font-semibold" data-link-path
+							>{linkLabel(link)}</span
+						>
+						<span class="shrink-0 font-mono text-[17px]" data-link-ms
+							>{latest === undefined ? '…' : `${latest} ms`}</span
+						>
+					</div>
+					<dl class="divide-y divide-black/[.06] text-[13px] dark:divide-white/[.06]">
+						{#if link?.peer}
+							<div class="flex gap-3 px-3.5 py-2.5">
+								<dt class="w-28 shrink-0 text-muted">this device</dt>
+								<dd class="min-w-0 flex-1 truncate font-mono">
+									{link.peer}{link.os ? ` · ${link.os}` : ''}
+								</dd>
+							</div>
+						{/if}
+						{#if link?.endpoint}
+							<div class="flex gap-3 px-3.5 py-2.5">
+								<dt class="w-28 shrink-0 text-muted">via</dt>
+								<dd class="min-w-0 flex-1 truncate font-mono">{link.endpoint}</dd>
+							</div>
+						{/if}
+						<div class="flex gap-3 px-3.5 py-2.5">
+							<dt class="w-28 shrink-0 text-muted">round trip</dt>
+							<dd class="min-w-0 flex-1 font-mono">
+								{#if best !== undefined && worst !== undefined}
+									best {best} ms · worst {worst} ms · last {rtts.length}
+								{:else}
+									measuring…
+								{/if}
+							</dd>
+						</div>
+					</dl>
+					{#if link?.path === 'relay'}
+						<p class="border-t border-hairline px-3.5 py-2.5 text-[12px] text-muted">
+							Tailscale could not make a direct path, so every request goes through its relay server{link.relay
+								? ` in ${link.relay}`
+								: ''}. Expect slower answers. It often goes direct on Wi-Fi, or after a minute of
+							use while Tailscale works a path out.
+						</p>
+					{:else if link?.reason}
+						<p class="border-t border-hairline px-3.5 py-2.5 text-[12px] text-muted">
+							{link.reason}
+						</p>
+					{/if}
+				</section>
+
 				<section class="overflow-hidden rounded-xl border border-hairline bg-card">
 					<div class="flex items-center gap-2.5 border-b border-hairline px-3.5 py-3">
 						<span class="h-2.5 w-2.5 shrink-0 rounded-full {DOT[store.connection]}"></span>

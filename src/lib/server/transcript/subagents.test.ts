@@ -104,6 +104,28 @@ describe('listSubagents', () => {
 		expect(agent.lastAt).toBe(Date.parse('2026-09-12T17:11:02.000Z'));
 	});
 
+	it('reads an unchanged agent once, and again only after it is written to', async () => {
+		const t = session([
+			{
+				id: 'agent-ccc',
+				meta: { agentType: 'Explore' },
+				lines: [entry('2026-09-12T17:10:55.955Z')]
+			}
+		]);
+		const file = join(subagentsDir(t), 'agent-ccc.jsonl');
+		const reads = () =>
+			vi.mocked(readFile).mock.calls.filter(([path]) => String(path) === file).length;
+		const before = reads();
+		await listSubagents(t);
+		await listSubagents(t);
+		expect(reads() - before).toBe(1);
+
+		appendFileSync(file, `\n${entry('2026-09-12T17:12:00.000Z')}`);
+		const [agent] = await listSubagents(t);
+		expect(reads() - before).toBe(2);
+		expect(agent.entries).toBe(2);
+	});
+
 	it('puts the most recently active first', async () => {
 		const t = session([
 			{ id: 'agent-old', meta: { agentType: 'a' }, lines: [entry('2026-09-12T10:00:00.000Z')] },

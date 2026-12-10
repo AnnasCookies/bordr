@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { panesStore } from '#lib/panes.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -16,10 +17,12 @@
 	import { agentTitle, collapseHome, flatOrder } from '#lib/grouping.js';
 	import {
 		shownChecked,
+		drainTicks,
+		tickHolds,
 		tickKey,
-		TICK_HOLD_MS,
 		withoutTick,
 		withTick,
+		type QueuedTick,
 		type PendingTicks
 	} from '#lib/optimistic-ticks.js';
 	import {
@@ -180,26 +183,21 @@
 		prefs.value.splitPanes && viewportTab && viewportTab.paneCount > 1 ? viewportTab : undefined
 	);
 
-	async function loadLayout() {
-		try {
-			const res = await fetch('/api/panes');
-			if (res.ok) {
-				const next: WorkspaceNode[] = (await res.json()).workspaces ?? [];
-				const fingerprint = splitLayoutFingerprint(next);
-				if (fingerprint !== layoutFingerprint) {
-					layoutFingerprint = fingerprint;
-					workspaces = next;
-				}
-			}
-		} catch {
-			// Keep the last layout rather than collapsing the split mid-turn.
-		}
-	}
-
 	$effect(() => {
-		void loadLayout();
-		const timer = setInterval(() => void loadLayout(), 5000);
-		return () => clearInterval(timer);
+		panesStore.start();
+		return () => panesStore.stop();
+	});
+
+	// The shared tree, taken only when the split geometry changed: a new
+	// workspaces array on every poll would rebuild the split for nothing.
+	$effect(() => {
+		const next = panesStore.value?.workspaces;
+		if (!next) return;
+		const fingerprint = splitLayoutFingerprint(next);
+		if (fingerprint !== layoutFingerprint) {
+			layoutFingerprint = fingerprint;
+			workspaces = next;
+		}
 	});
 
 	/**
@@ -262,6 +260,19 @@
 	const isShell = $derived(draft.startsWith('!'));
 
 	let textarea = $state<HTMLTextAreaElement | undefined>();
+	/**
+	 * Hidden input: by hand, or because the pane asks for a password. A phone
+	 * keyboard stops suggesting and learning only for a real password field,
+	 * so the box swaps to one. What is typed there lives only in `secretValue`:
+	 * never the saved draft, never an echo bubble, dropped if the send fails.
+	 */
+	let composerLocked = $state(false);
+	let secretValue = $state('');
+	const composerMasked = $derived(composerLocked || detail.secret === true);
+	$effect(() => {
+		if (!composerMasked) secretValue = '';
+		else if (dictating) stopDictation();
+	});
 	let terminalInput = $state<HTMLInputElement>();
 
 	/** Put typing where the newly selected pane expects it, without moving the transcript. */
@@ -352,13 +363,17 @@
 	 * next tap sends a second keystroke to a terminal.
 	 */
 	let sendingIndex = $state(-1);
+	/** The pane an answer is going out on, so only a tap there waits behind it. */
+	let answeringPane = '';
 	/**
 	 * Boxes just ticked, drawn at once while the server confirms: on a bad link
 	 * the box sat unchanged for seconds and the next tap un-ticked it.
 	 */
 	let pendingTicks = $state<PendingTicks>({});
 	/** Boxes tapped while an earlier tick was still going out, in tap order. */
-	let tickQueue = $state<number[]>([]);
+	let tickQueue = $state<QueuedTick[]>([]);
+	/** A tick the server never confirms must not leave a guess on screen. */
+	const holds = tickHolds((key) => (pendingTicks = withoutTick(pendingTicks, key)));
 	let stopping = $state(false);
 
 	/**
@@ -656,6 +671,9 @@
 		if (draftPaneId !== paneId) {
 			draftPaneId = paneId;
 			draft = draftStore.load(paneId);
+			// A lock and a half-typed password belong to the pane they were for.
+			composerLocked = false;
+			secretValue = '';
 			return;
 		}
 		draftStore.schedule(paneId, draftValue);
@@ -2295,8 +2313,11 @@
 		const scope = target?.scope ?? detail.readScope ?? '';
 		// A tap on another box while one is still going out is kept, not dropped:
 		// ticks are relative key presses, so they go one after another in order.
+		// Only behind an answer on this pane: nothing else (typing into a question,
+		// an answer on a pane just left) drains the queue afterwards.
 		if (
 			busy &&
+			answeringPane === paneId &&
 			!target &&
 			!submit &&
 			text === undefined &&
@@ -2305,15 +2326,16 @@
 			detail.picker.options.find((o) => o.index === index)?.checked !== undefined &&
 			paneId === detail.paneId
 		) {
-			const tick = tickKey(paneId, pickerIdentity(detail.picker), index);
+			const dialog = pickerIdentity(detail.picker);
+			const tick = tickKey(paneId, dialog, index);
 			const chose = detail.picker.options.find((o) => o.index === index);
 			pendingTicks = withTick(
 				pendingTicks,
 				tick,
 				!shownChecked(pendingTicks, tick, chose?.checked === true)
 			);
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
-			tickQueue = [...tickQueue, index];
+			holds.hold(tick);
+			tickQueue = [...tickQueue, { paneId, dialog, index }];
 			return false;
 		}
 		if (
@@ -2324,6 +2346,7 @@
 			return false;
 		busy = true;
 		sendingIndex = index;
+		answeringPane = paneId;
 		uncertain = null;
 		let ok = false;
 
@@ -2359,8 +2382,7 @@
 				tick,
 				!shownChecked(pendingTicks, tick, chose?.checked === true)
 			);
-			// A tick the server never confirms must not leave a guess on screen.
-			setTimeout(() => (pendingTicks = withoutTick(pendingTicks, tick)), TICK_HOLD_MS);
+			holds.hold(tick);
 		}
 		if (echo !== null) {
 			// Gone at the tap. On a slow link the reply is seconds away and a card
@@ -2405,6 +2427,8 @@
 					if (r.ok) acknowledgePending(paneId, echo, { state: 'queued', deliveredAt: Date.now() });
 					else removeStoredPending(paneId, echo);
 				}
+				// Taps queued on the pane we left must never land on the one we are on now.
+				dropQueuedTicks(drainTicks(tickQueue, paneId, null));
 				return r.ok;
 			}
 			// Never silently pretend: if the screen did not confirm the
@@ -2452,23 +2476,31 @@
 		} finally {
 			busy = false;
 			sendingIndex = -1;
+			answeringPane = '';
 			sendingKey = '';
 			sendingPaneId = '';
 			sendingScope = '';
 		}
 		refreshSoon();
-		const next = ok ? tickQueue[0] : undefined;
-		if (next !== undefined) {
-			tickQueue = tickQueue.slice(1);
-			void answer(next, undefined, false, undefined, true);
-		} else {
-			// A failed tick ends the run: what is left was a guess on top of it.
-			for (const i of tickQueue) {
-				pendingTicks = withoutTick(pendingTicks, tickKey(paneId, dialog, i));
-			}
-			tickQueue = [];
-		}
+		// The send has settled: the lapse runs from now, not from the tap, so a
+		// slow send is not undone while it is still in flight.
+		if (tick && ok) holds.hold(tick);
+		// A failed tick ends the run: what is left was a guess on top of it. Only
+		// a tap made on this pane and this question goes next.
+		const drained = drainTicks(tickQueue, paneId, ok ? pickerIdentity(detail.picker) : null);
+		dropQueuedTicks(drained);
+		for (const q of drained.queue) holds.hold(tickKey(q.paneId, q.dialog, q.index));
+		if (drained.next) void answer(drained.next.index, undefined, false, undefined, true);
 		return ok;
+	}
+
+	function dropQueuedTicks(drained: ReturnType<typeof drainTicks>) {
+		tickQueue = drained.queue;
+		for (const q of drained.dropped) {
+			const key = tickKey(q.paneId, q.dialog, q.index);
+			holds.release(key);
+			pendingTicks = withoutTick(pendingTicks, key);
+		}
 	}
 
 	/** Resolves to whether herdr took the keys; a refusal shows up as `sendError`. */
@@ -2678,7 +2710,21 @@
 		return ok;
 	}
 
+	/** A password: typed as keystrokes then Enter, never a turn, never kept. */
+	async function sendSecret() {
+		const text = secretValue;
+		if (busy || !text) return;
+		const paneId = detail.paneId;
+		secretValue = '';
+		busy = true;
+		sendError = null;
+		if (await typeIntoQuestion(paneId, text)) await sendKeys(['enter'], paneId);
+		busy = false;
+		refreshSoon();
+	}
+
 	async function send() {
+		if (composerMasked) return sendSecret();
 		if (busy || (!draft.trim() && attachments.length === 0)) return;
 		if (draftNeedsSourceChoice) {
 			uncertain =
@@ -2788,17 +2834,24 @@
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({ text })
 				});
-				if (!sent.ok) throw await failure(sent, 'send');
-				const body = (await sent.json().catch(() => null)) as {
-					command?: { name?: string; message?: string } | null;
-					at?: unknown;
-				} | null;
-				if (optimistic)
-					acknowledgePending(paneId, optimistic, {
-						...receivedAt(body),
-						state: body?.command ? 'accepted' : 'queued',
-						...(body?.command?.message && { receipt: body.command.message })
-					});
+				// Herdr took it but has not confirmed it: it may still land, so the
+				// bubble stays as unconfirmed and the draft is not handed back to
+				// be sent twice.
+				if (sent.status === 504 && optimistic) {
+					acknowledgePending(paneId, optimistic, { state: 'unconfirmed' });
+				} else {
+					if (!sent.ok) throw await failure(sent, 'send');
+					const body = (await sent.json().catch(() => null)) as {
+						command?: { name?: string; message?: string } | null;
+						at?: unknown;
+					} | null;
+					if (optimistic)
+						acknowledgePending(paneId, optimistic, {
+							...receivedAt(body),
+							state: body?.command ? 'accepted' : 'queued',
+							...(body?.command?.message && { receipt: body.command.message })
+						});
+				}
 			}
 		} catch (e) {
 			if (optimistic) {
@@ -4243,12 +4296,34 @@
 								<Icon name="keyboard" size={19} />
 							</button>
 							<button
-								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
-								aria-label="Attach files"
-								onclick={() => fileInput?.click()}
+								class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg {composerMasked
+									? 'bg-blocked-bg text-blocked-ink'
+									: 'text-muted'}"
+								aria-label={!composerMasked
+									? 'Hide input'
+									: composerLocked
+										? 'Show input'
+										: 'Password prompt: input hidden'}
+								title={!composerMasked
+									? 'Hide what you type, for a password'
+									: composerLocked
+										? 'Input hidden: tap to show it again'
+										: 'Asking for a password: input is hidden and not saved'}
+								aria-pressed={composerMasked}
+								onclick={() => (composerLocked = !composerLocked)}
 							>
-								<Icon name="paperclip" size={19} />
+								<Icon name="lock" size={19} />
 							</button>
+							<!-- No files or dictation for a password. -->
+							{#if !composerMasked}
+								<button
+									class="tap-44 flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-muted"
+									aria-label="Attach files"
+									onclick={() => fileInput?.click()}
+								>
+									<Icon name="paperclip" size={19} />
+								</button>
+							{/if}
 							<!--
 							No `accept`. With `image/*` Android offers the camera and the
 							gallery only; with nothing it offers its whole chooser — camera,
@@ -4279,31 +4354,51 @@
 							be the name: it moves with the pane's state, and a placeholder
 							disappears the moment you type into it.
 						-->
-							<textarea
-								data-draft-saved
-								bind:this={textarea}
-								bind:value={draft}
-								onfocus={holdComposerRefresh}
-								oninput={holdComposerRefresh}
-								onblur={onComposerBlur}
-								onkeydown={onKeydown}
-								onpaste={onPaste}
-								rows="1"
-								aria-label="Message"
-								autocapitalize={shellKeyboard ? 'off' : undefined}
-								autocomplete={shellKeyboard ? 'off' : undefined}
-								spellcheck={shellKeyboard ? false : undefined}
-								{...shellKeyboard ? { autocorrect: 'off' } : {}}
-								placeholder={isShell
-									? 'Runs on the host…'
-									: detail.picker
-										? writeIn
-											? 'Type your answer, then send…'
-											: 'Type into the question…'
-										: 'Type a reply…'}
-								class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
-							></textarea>
-							{#if speechSupported}
+							{#if composerMasked}
+								<input
+									type="password"
+									bind:value={secretValue}
+									onfocus={holdComposerRefresh}
+									oninput={holdComposerRefresh}
+									onblur={onComposerBlur}
+									onkeydown={(e) => {
+										if (e.key === 'Enter' && !e.isComposing) {
+											e.preventDefault();
+											void send();
+										}
+									}}
+									autocomplete="off"
+									aria-label="Password for this pane"
+									placeholder="password, not saved"
+									class="min-w-0 flex-1 bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+								/>
+							{:else}
+								<textarea
+									data-draft-saved
+									bind:this={textarea}
+									bind:value={draft}
+									onfocus={holdComposerRefresh}
+									oninput={holdComposerRefresh}
+									onblur={onComposerBlur}
+									onkeydown={onKeydown}
+									onpaste={onPaste}
+									rows="1"
+									aria-label="Message"
+									autocapitalize={shellKeyboard ? 'off' : undefined}
+									autocomplete={shellKeyboard ? 'off' : undefined}
+									spellcheck={shellKeyboard ? false : undefined}
+									{...shellKeyboard ? { autocorrect: 'off' } : {}}
+									placeholder={isShell
+										? 'Runs on the host…'
+										: detail.picker
+											? writeIn
+												? 'Type your answer, then send…'
+												: 'Type into the question…'
+											: 'Type a reply…'}
+									class="[field-sizing:content] max-h-[min(10rem,22dvh)] min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 text-[16px] placeholder:text-faint focus:outline-none"
+								></textarea>
+							{/if}
+							{#if speechSupported && !composerMasked}
 								{#if dictating}
 									<button
 										class="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-danger-bg px-2.5"
@@ -4332,8 +4427,9 @@
 								{/if}
 							{/if}
 							<button
-								class="tap-44 tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {draft.trim() ||
-								attachments.length > 0
+								class="tap-44 tap-send flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg text-white {(composerMasked
+									? secretValue
+									: draft.trim()) || attachments.length > 0
 									? 'bg-working'
 									: 'bg-idle-rail'}"
 								aria-label="Send"

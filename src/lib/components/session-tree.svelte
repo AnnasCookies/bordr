@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { cachedPanes, recall, remember } from '#lib/last-seen.js';
+	import { panesStore } from '#lib/panes.svelte.js';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { showBackArrow, touchPoints } from '#lib/header-chrome.js';
 	import Icon from './icon.svelte';
-	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
 		agentTitle,
@@ -14,6 +14,7 @@
 		nestWorktrees,
 		sectionLabel,
 		trimFamily,
+		unfolded,
 		spaceHue,
 		spaceInitial
 	} from '#lib/grouping.js';
@@ -64,8 +65,10 @@
 		)
 	);
 
-	let workspaces = $state<WorkspaceNode[]>([]);
-	let machines = $state<MachineStatus[]>([]);
+	/** Last visit's tree, shown until the first poll answers. */
+	let cached = $state<WorkspaceNode[]>([]);
+	const workspaces = $derived(panesStore.value?.workspaces ?? cached);
+	const machines = $derived<MachineStatus[]>(panesStore.value?.machines ?? []);
 	/**
 	 * Machines herdr knows about that bordr has not been allowed to reach.
 	 *
@@ -76,36 +79,22 @@
 	 * default and a silent one: the sidebar simply stopped listing machines,
 	 * with the reason in a file the app never mentions.
 	 */
-	let offered = $state<string[]>([]);
-
-	async function load() {
-		try {
-			const res = await fetch('/api/panes');
-			if (!res.ok) return;
-			const body = await res.json();
-			workspaces = body.workspaces ?? [];
-			machines = body.machines ?? [];
-			offered = body.offered ?? [];
-			remember('panes', { workspaces });
-		} catch {
-			// A failed poll keeps the last tree rather than blanking it.
-		}
-	}
+	const offered = $derived(panesStore.value?.offered ?? []);
 
 	$effect(() => {
 		// Last time's tree while the first answer is on its way. In an effect,
 		// not the initial state: the server rendered it empty and hydration
 		// must find the same.
-		// untracked, or each poll result re-runs this effect and restarts the poll.
-		if (untrack(() => workspaces.length) === 0) {
-			const last = cachedPanes(recall<unknown>('panes'));
-			if (last) workspaces = last.workspaces;
-		}
-		void load();
-		// The tree changes when panes open and close, far less often than a
-		// status flips — a slow beat is plenty and costs one call.
-		const timer = setInterval(() => void load(), 5000);
-		return () => clearInterval(timer);
+		const last = cachedPanes(recall<unknown>('panes'));
+		if (last) cached = last.workspaces;
+		// One shared poll: the tab bar and the split layout read the same tree.
+		panesStore.start();
+		return () => panesStore.stop();
+	});
+
+	$effect(() => {
+		const tree = panesStore.value?.workspaces;
+		if (tree) remember('panes', { workspaces: tree });
 	});
 
 	/**
@@ -246,7 +235,7 @@
 	const groups = $derived.by((): MachineGroup[] => {
 		const local: MachineGroup = {
 			key: '',
-			label: 'This computer',
+			label: 'Local',
 			state: 'local',
 			error: '',
 			workspaces: workspaces.filter((w) => !w.machine)
@@ -662,7 +651,8 @@
 				<p class="px-2 py-2 text-[12px] text-muted">Nothing here.</p>
 			{/if}
 
-			{#each sections as section (section.key)}
+			<!-- Keyed by place too: a family broken out of a loop can repeat a section. -->
+			{#each sections as section, i (`${i}:${section.key}`)}
 				{@const closed = foldedSections.has(section.key)}
 				<!-- Herdr's section header: the name, how many families, and a fold. -->
 				<button
@@ -685,97 +675,88 @@
 
 				{#if !closed}
 					{#each section.families as family (family.root.paneId)}
-						{@const hidden = foldedKids.has(family.root.paneId)}
-						{#each family.members as member (member.pane.paneId)}
+						{#each unfolded(family.members, foldedKids) as member (member.pane.paneId)}
 							{@const pane = member.pane}
-							{#if !hidden || member.depth === 0}
-								{@const info = live.get(pane.paneId)}
-								{@const status = info?.status ?? pane.status}
-								{@const child = member.depth > 0}
-								<div
-									class="relative flex items-start border-l-2 transition-colors hover:bg-chip/60 {pane.paneId ===
-									current
-										? 'border-l-working bg-chip'
-										: 'border-l-transparent'}"
+							{@const hidden = foldedKids.has(pane.paneId)}
+							{@const info = live.get(pane.paneId)}
+							{@const status = info?.status ?? pane.status}
+							{@const child = member.depth > 0}
+							<div
+								class="relative flex items-start border-l-2 transition-colors hover:bg-chip/60 {pane.paneId ===
+								current
+									? 'border-l-working bg-chip'
+									: 'border-l-transparent'}"
+							>
+								{#if child}
+									<!-- Herdr's tree line: down from the parent, then across to the row. -->
+									<span
+										class="absolute top-0 w-px bg-edge"
+										style="left:{6 + member.depth * 14}px; height:{member.last ? '50%' : '100%'}"
+										aria-hidden="true"
+									></span>
+									<span
+										class="absolute top-1/2 h-px w-2 bg-edge"
+										style="left:{6 + member.depth * 14}px"
+										aria-hidden="true"
+									></span>
+								{/if}
+								<a
+									href={paneHref(pane.paneId)}
+									onclick={(event) => select(event, pane.paneId)}
+									class="flex min-w-0 flex-1 items-start gap-2 py-1 pr-1 {child ? '' : 'pl-1.5'}"
+									style={child ? `padding-left:${22 + member.depth * 14}px` : undefined}
+									aria-current={pane.paneId === current ? 'page' : undefined}
 								>
-									{#if child}
-										<!-- Herdr's tree line: down from the parent, then across to the row. -->
-										<span
-											class="absolute top-0 w-px bg-edge"
-											style="left:{6 + member.depth * 14}px; height:{member.last ? '50%' : '100%'}"
-											aria-hidden="true"
-										></span>
-										<span
-											class="absolute top-1/2 h-px w-2 bg-edge"
-											style="left:{6 + member.depth * 14}px"
-											aria-hidden="true"
-										></span>
-									{/if}
-									<a
-										href={paneHref(pane.paneId)}
-										onclick={(event) => select(event, pane.paneId)}
-										class="flex min-w-0 flex-1 items-start gap-2 py-1 pr-1 {child ? '' : 'pl-1.5'}"
-										style={child ? `padding-left:${22 + member.depth * 14}px` : undefined}
-										aria-current={pane.paneId === current ? 'page' : undefined}
+									<span
+										class="mt-[2px] w-4 shrink-0 text-center font-mono text-[12px] {harnessText(
+											pane.agent
+										)}"
+										title={pane.hasAgent ? pane.agent : 'shell'}
+										aria-label={pane.hasAgent ? pane.agent : 'shell'}
+										>{#if pane.hasAgent}<HarnessMark agent={pane.agent} />{:else}&gt;_{/if}</span
 									>
-										<span
-											class="mt-[2px] w-4 shrink-0 text-center font-mono text-[12px] {harnessText(
-												pane.agent
-											)}"
-											title={pane.hasAgent ? pane.agent : 'shell'}
-											aria-label={pane.hasAgent ? pane.agent : 'shell'}
-											>{#if pane.hasAgent}<HarnessMark agent={pane.agent} />{:else}&gt;_{/if}</span
-										>
-										<span class="min-w-0 flex-1">
-											<span class="flex items-baseline gap-1.5">
-												<!--
+									<span class="min-w-0 flex-1">
+										<span class="flex items-baseline gap-1.5">
+											<!--
 												A root says which space it is in, as Herdr's does; what it started
 												says its own name (`hc run --name`), since the space is the same.
 											-->
-												<span
-													class="truncate text-[12.5px] {child
-														? 'min-w-0'
-														: 'max-w-[70%] shrink-0'}"
-													>{child
-														? pane.name ||
-															(pane.hasAgent
-																? agentTitle(
-																		pane.title,
-																		pane.workspaceLabel,
-																		pane.paneId,
-																		pane.agent
-																	)
-																: pane.title || 'shell')
-														: `${pane.machine ? `${pane.machine} · ` : ''}${agentTitle('', pane.workspaceLabel, pane.paneId, pane.agent)}`}</span
-												>
-												{#if !child && prefs.value.showTabName && pane.tabLabel}
-													<span class="min-w-0 shrink truncate font-mono text-[10px] text-faint"
-														>{pane.tabLabel}</span
-													>
-												{/if}
-											</span>
-											{#if info?.preview && prefs.value.treeDetail === 'normal'}
-												<!-- What it is doing, which the tree could not say. -->
-												<span class="mt-px block truncate text-[10.5px] text-muted"
-													><PreviewText text={info.preview} /></span
+											<span
+												class="truncate text-[12.5px] {child ? 'min-w-0' : 'max-w-[70%] shrink-0'}"
+												>{child
+													? pane.name ||
+														(pane.hasAgent
+															? agentTitle(pane.title, pane.workspaceLabel, pane.paneId, pane.agent)
+															: pane.title || 'shell')
+													: `${pane.machine ? `${pane.machine} · ` : ''}${agentTitle(pane.title, pane.workspaceLabel, pane.paneId, pane.agent)}`}</span
+											>
+											{#if !child && prefs.value.showTabName && pane.tabLabel}
+												<span class="min-w-0 shrink truncate font-mono text-[10px] text-faint"
+													>{pane.tabLabel}</span
 												>
 											{/if}
 										</span>
-										<span class="mt-[6px] flex shrink-0 items-center"
-											>{@render indicator(status, pane.hasAgent)}</span
-										>
-									</a>
-									{#if member.kids > 0}
-										<button
-											type="button"
-											class="mt-px h-6 w-6 shrink-0 font-mono text-[9px] text-faint hover:text-ink"
-											aria-expanded={!hidden}
-											aria-label="{hidden ? 'Show' : 'Hide'} {member.kids} started by this agent"
-											onclick={() => fold(foldedKids, pane.paneId)}>{hidden ? '▶' : '▼'}</button
-										>
-									{/if}
-								</div>
-							{/if}
+										{#if info?.preview && prefs.value.treeDetail === 'normal'}
+											<!-- What it is doing, which the tree could not say. -->
+											<span class="mt-px block truncate text-[10.5px] text-muted"
+												><PreviewText text={info.preview} /></span
+											>
+										{/if}
+									</span>
+									<span class="mt-[6px] flex shrink-0 items-center"
+										>{@render indicator(status, pane.hasAgent)}</span
+									>
+								</a>
+								{#if member.kids > 0}
+									<button
+										type="button"
+										class="mt-px h-6 w-6 shrink-0 font-mono text-[9px] text-faint hover:text-ink"
+										aria-expanded={!hidden}
+										aria-label="{hidden ? 'Show' : 'Hide'} {member.kids} started by this agent"
+										onclick={() => fold(foldedKids, pane.paneId)}>{hidden ? '▶' : '▼'}</button
+									>
+								{/if}
+							</div>
 						{/each}
 					{/each}
 				{/if}

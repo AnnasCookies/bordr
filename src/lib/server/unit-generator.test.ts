@@ -151,9 +151,37 @@ it.skipIf(process.platform === 'win32').each([
 	// hc runs its own core; bordr must not install or be granted a herdr unit.
 	expect(existsSync(join(units, 'herdr-session.service'))).toBe(false);
 	expect(readFileSync(join(polkit, '50-bordr.rules'), 'utf8')).not.toContain('herdr-session');
-	expect(result.stdout).toContain('hc server start');
+	// No --session: core's own default session, never the TUI's `main`.
+	expect(result.stdout).toMatch(/^ {2}hc server start/m);
 	expect(result.stdout).not.toContain('herdr-session');
 });
+
+// A named instance on core drives its own core (HC_SESSION), not the default
+// one: a hard-coded default.sock once put every named instance on the default core.
+it.skipIf(process.platform === 'win32')(
+	'points a named core instance at its own core session',
+	() => {
+		const { result, units, polkit } = generate(
+			['--instance', 'work', '--session', 'work', '--backend', 'core'],
+			{ tui: true, core: true }
+		);
+		expect(result.status).toBe(0);
+		const unit = readFileSync(join(units, 'bordr-work.service'), 'utf8');
+		expect(unit).toContain('Environment=HERDR_SOCKET=/run/user/0/herdr-core/work.sock');
+		expect(unit).not.toContain('herdr-core/default.sock');
+		expect(unit).toContain('Environment=HERDR_BACKEND=core');
+		expect(existsSync(join(units, 'herdr-session.service'))).toBe(false);
+		expect(readFileSync(join(polkit, '50-bordr-work.rules'), 'utf8')).not.toContain(
+			'herdr-session'
+		);
+		expect(result.stdout).toContain('HC_SESSION=work hc server start');
+		// The fixture has no core running: re-running an old `--session main`
+		// command line must not silently move bordr to a core that is not there.
+		expect(result.stderr).toContain(
+			'no herdr core is listening at /run/user/0/herdr-core/work.sock'
+		);
+	}
+);
 
 it.skipIf(process.platform === 'win32')(
 	'asks for --backend when both herdrs are installed and nobody can be asked',

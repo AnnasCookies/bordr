@@ -105,19 +105,21 @@ function gitOut(cwd: string, args: string[]): Promise<string> {
 
 /**
  * The repository a local directory belongs to, and whether it is a linked
- * worktree. Herdr's own sidebar decides the same way: the common git dir names
- * the repo, and a checkout whose own `.git` is not that dir is a worktree.
+ * worktree. The common git dir names the repo, and a checkout whose own git
+ * dir differs from it is a linked worktree. Comparing git dirs, not the
+ * checkout's path, keeps a submodule or a `--separate-git-dir` clone (git dir
+ * away from the checkout, but the same as the common dir) from passing as one.
  * Reading it from git, not the path, so a worktree made by `wtree` anywhere
  * still nests under its main checkout.
  */
 export function parseRepo(text: string): BranchInfo['repo'] {
-	const [common, top] = text.split('\n').map((l) => l.trim());
-	if (!common || !top) return undefined;
+	const [common, gitDir] = text.split('\n').map((l) => l.trim());
+	if (!common || !gitDir) return undefined;
 	return {
 		key: common,
 		// `<repo>/.git` is the common dir of a normal clone; its parent names the repo.
 		name: basename(common.endsWith('/.git') ? dirname(common) : common),
-		linked: common !== `${top}/.git`
+		linked: gitDir !== common
 	};
 }
 
@@ -216,7 +218,7 @@ async function localBranches(cwds: string[]): Promise<Map<string, BranchInfo>> {
 								'rev-parse',
 								'--path-format=absolute',
 								'--git-common-dir',
-								'--show-toplevel'
+								'--git-dir'
 							])
 						)
 					}

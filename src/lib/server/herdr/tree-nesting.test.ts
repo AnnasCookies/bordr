@@ -92,15 +92,21 @@ it("fills the worktree from git when herdr did not say, and herdr's own word win
 });
 
 it('reads a clone and a linked worktree from git rev-parse output', () => {
-	expect(parseRepo('/home/t/repo/.git\n/home/t/repo')).toEqual({
+	expect(parseRepo('/home/t/repo/.git\n/home/t/repo/.git')).toEqual({
 		key: '/home/t/repo/.git',
 		name: 'repo',
 		linked: false
 	});
-	expect(parseRepo('/home/t/repo/.git\n/home/t/repo/.claude/worktrees/x')).toEqual({
+	expect(parseRepo('/home/t/repo/.git\n/home/t/repo/.git/worktrees/x')).toEqual({
 		key: '/home/t/repo/.git',
 		name: 'repo',
 		linked: true
+	});
+	// A submodule's git dir lives in the parent's .git, but it is no worktree.
+	expect(parseRepo('/home/t/super/.git/modules/lib\n/home/t/super/.git/modules/lib')).toEqual({
+		key: '/home/t/super/.git/modules/lib',
+		name: 'lib',
+		linked: false
 	});
 	expect(parseRepo('')).toBeUndefined();
 });
