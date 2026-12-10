@@ -77,6 +77,7 @@ async function fixture(
 		keyPanes: [] as string[],
 		promptCalls: [] as string[],
 		promptDelay: null as Promise<void> | null,
+		promptStatus: 200,
 		command: null as { name: string; message: string } | null,
 		controlDelay: null as Promise<void> | null,
 		controlCalls: 0,
@@ -219,6 +220,8 @@ async function fixture(
 		if (path.endsWith('/prompt') || path.endsWith('/image')) {
 			state.promptCalls.push(path);
 			await state.promptDelay;
+			if (state.promptStatus !== 200)
+				return respond({ message: 'Not confirmed yet. It may still arrive.' }, state.promptStatus);
 			return respond({ ok: true, command: state.command });
 		}
 		if (path.endsWith('/watch')) return respond({ watched: false });
@@ -650,6 +653,24 @@ for (const [screen, viewport] of Object.entries({
 		});
 	}
 }
+
+test('a send herdr has not confirmed stays as unconfirmed and is not handed back to send twice', async ({
+	page
+}) => {
+	const state = await fixture(page);
+	state.picker = false;
+	state.promptStatus = 504;
+	await openPane(page);
+	const composer = page.locator('textarea').first();
+	await composer.fill('slow fixture send');
+	await composer.press('Control+Enter');
+	await expect.poll(() => state.promptCalls.length).toBe(1);
+	await expect(page.getByText(/Delivery unconfirmed/)).toBeVisible();
+	await expect(composer).toHaveValue('');
+	expect(
+		await page.evaluate(() => JSON.parse(localStorage.getItem('bordr-pending:a') ?? '[]')[0]?.state)
+	).toBe('unconfirmed');
+});
 
 test('unreturned workflow children never imply liveness or successful completion', async ({
 	page

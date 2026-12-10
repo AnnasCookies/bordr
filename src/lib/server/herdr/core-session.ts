@@ -93,11 +93,12 @@ function childPids(pid: number, proc = '/proc'): number[] {
  * the agent while still reading its startup files (no job control yet, so the
  * agent shares the shell's process group and core reports the shell). Claude
  * names its session record after its own pid, not the wrapper's. Looks a few
- * levels down, nearest first; null when no agent runs there.
+ * levels down, nearest first; null when no agent runs there. `kindOf` reads
+ * the whole argv, so `node …/codex.js` is found as well as `codex`.
  */
 export function agentBehind(
 	pid: number,
-	isAgent: (name: string) => boolean,
+	kindOf: (argv: string[]) => string,
 	depth = 3,
 	proc = '/proc'
 ): { pid: number; name: string; argv: string[] } | null {
@@ -107,8 +108,8 @@ export function agentBehind(
 		for (const parent of level) {
 			for (const child of childPids(parent, proc)) {
 				const argv = readArgv(child, proc);
-				const name = (argv[0] ?? '').split('/').pop() ?? '';
-				if (isAgent(name)) return { pid: child, name, argv };
+				const name = kindOf(argv);
+				if (name) return { pid: child, name, argv };
 				next.push(child);
 			}
 		}

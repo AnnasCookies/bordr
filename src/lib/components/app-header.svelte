@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import NetDot from './net-dot.svelte';
+	import LatencyPill from './latency-pill.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { prefs } from '#lib/prefs.svelte.js';
@@ -223,6 +224,7 @@
 				so it sits in the same place everywhere.
 			-->
 			<span class="flex shrink-0 items-center gap-1">
+				{#if prefs.value.latencyPill}<LatencyPill />{/if}
 				<NetDot />
 				{#if actions}{@render actions()}{/if}
 			</span>

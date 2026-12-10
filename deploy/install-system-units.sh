@@ -9,8 +9,10 @@
 # Usage: deploy/install-system-units.sh [--user <name>] [--session <name>]
 #        [--instance <name>] [--bordr-only] [--backend tui|core]   (needs sudo)
 #
-# --session is the herdr session to run (default: main). Use `default` for
-# herdr's default session — the one plain `herdr` attaches to.
+# --session is the herdr session to run (default: main on the TUI, default on
+# core). Use `default` for herdr's default session — the one plain `herdr` or
+# `hc` attaches to. On core it is hc's HC_SESSION, so a named instance drives
+# its own core (<runtime>/herdr-core/<session>.sock), not the default one.
 #
 # --backend picks which herdr bordr drives: `tui` (the herdr TUI server, run by
 # herdr-session.service) or `core` (herdr-core, `hc`, which runs its own core
@@ -22,7 +24,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECKOUT="$(cd "$HERE/.." && pwd)"
 TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
-SESSION="main"
+# Empty until the backend is known: the TUI and core name their default
+# session differently (main and default).
+SESSION=""
 INSTANCE=""
 BORDR_ONLY=0
 BACKEND=""
@@ -36,7 +40,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-case "$SESSION" in *[!A-Za-z0-9._-]*|"") echo "bad session name: $SESSION" >&2; exit 2 ;; esac
+case "$SESSION" in *[!A-Za-z0-9._-]*) echo "bad session name: $SESSION" >&2; exit 2 ;; esac
 case "$INSTANCE" in *[!A-Za-z0-9_-]*) echo "bad instance name" >&2; exit 2 ;; esac
 case "$BACKEND" in
   ""|tui|core) ;;
@@ -90,10 +94,21 @@ done
 if [ "$BACKEND" = core ]; then
   # hc's client socket: <runtime>/herdr-core/<session>.sock, in the user's
   # runtime directory, which a system unit running as that user can reach.
-  HERDR_SOCKET="/run/user/$(id -u "$TARGET_USER")/herdr-core/default.sock"
+  # This once hard-coded default.sock, which put every named instance
+  # (`--instance <name> --session <name>`) on the default core.
+  SESSION="${SESSION:-default}"
+  HERDR_SOCKET="/run/user/$(id -u "$TARGET_USER")/herdr-core/$SESSION.sock"
+  # Earlier releases ignored --session on core, so re-running an old command
+  # line (the quickstart's `--session main`) can now name a core that does not
+  # exist. Say so rather than install a unit that reports herdr as down.
+  if [ ! -S "$HERDR_SOCKET" ]; then
+    echo "warning: no herdr core is listening at $HERDR_SOCKET." >&2
+    echo "  Start it (see next steps), or leave --session out to drive the default core." >&2
+  fi
   # Core is not a unit of ours: Settings → System must not be granted one.
   HERDR_PERMISSION=""
 else
+  SESSION="${SESSION:-main}"
   HERDR_SOCKET="$TARGET_HOME/.config/herdr/sessions/$SESSION/herdr.sock"
   [ "$SESSION" != default ] || HERDR_SOCKET="$TARGET_HOME/.config/herdr/herdr.sock"
 fi
@@ -136,7 +151,11 @@ echo "  BORDR_LIVE_DIR=$TARGET_HOME/.local/lib/$NAME bun scripts/publish-build.t
 if [ "$BACKEND" = core ]; then
   # hc runs the core under the user's manager and turns on linger, so it
   # outlives logout; the system bordr then finds its socket after a reboot.
-  echo "  hc server start   # as $TARGET_USER, once"
+  if [ "$SESSION" = default ]; then
+    echo "  hc server start   # as $TARGET_USER, once"
+  else
+    echo "  HC_SESSION=$SESSION hc server start   # as $TARGET_USER, once"
+  fi
 elif [ "$BORDR_ONLY" != 1 ]; then
   echo "  sudo systemctl enable --now herdr-session"
 fi

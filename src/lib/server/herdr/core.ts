@@ -97,7 +97,7 @@ export function agentInFront(
 ): CoreTerminal['foreground'] {
 	const fg = t.foreground;
 	if (!fg?.pid || programKind(fg.argv) || KINDS.has(baseName(fg.name ?? ''))) return fg;
-	const inner = behind(fg.pid, (name) => KINDS.has(baseName(name)));
+	const inner = behind(fg.pid, programKind);
 	return inner ? { ...fg, pid: inner.pid, name: inner.name, argv: inner.argv } : fg;
 }
 
@@ -169,15 +169,20 @@ export function loginShell(): string {
 }
 
 /**
- * Run an agent through the user's interactive login shell, then `exec` it.
+ * Run an agent through the user's interactive login shell, as if typed there.
  *
  * A TUI pane starts its agent inside the user's shell, so the agent gets
  * what that shell's config exports (API keys among it). Core runs argv
  * directly with its own environment: under systemd that is the user
- * manager's, so on atlas (2026-11-06) omp started "No API key found".
- * `exec` hands the terminal to the agent, so core sees the agent itself as
- * the foreground program. A shell this cannot pass arguments through
- * safely runs the agent directly.
+ * manager's, so omp once started "No API key found".
+ *
+ * bash and zsh are given `"$@"`, not `exec`. For a plain command bash still
+ * execs it as the last thing in `-c`, so core sees the agent itself as the
+ * foreground program. A shell function of the agent's name now runs, and
+ * keeps the shell as the parent: a hang-up reaches the agent through it.
+ * fish keeps `exec $argv`, and fish's `exec` skips a function of the same
+ * name, so a fish user gets the plain command. A shell this cannot pass
+ * arguments through safely runs the agent directly.
  */
 export function viaLoginShell(argv: string[], shell: string): string[] {
 	const name = baseName(shell);
@@ -364,20 +369,36 @@ export class CoreClient extends HerdrClient {
 		return address;
 	}
 
-	/** This machine's own id (no `<machine>/` prefix) for the space on `cwd`, else a fresh one. */
+	/** A fresh space id per folder for a minute, so two quick starts there share one space. */
+	private freshSpaces = new Map<string, { id: string; at: number }>();
+
+	/**
+	 * This machine's own id (no `<machine>/` prefix) for the space on `cwd`, else
+	 * a fresh one. A space a live terminal there sits in comes first: the doc's
+	 * `folder` is where the space was made, and goes stale once its terminals
+	 * move on.
+	 */
 	private async spaceFor(cwd: string): Promise<string> {
-		const spaces = await this.view().then(
-			(v) => v.spaces,
-			() => [] as Space[]
-		);
+		const view = await this.view().catch(() => null);
+		const spaces = view?.spaces ?? [];
 		const mine = (s: Space) =>
 			this.prefix
 				? s.machine === this.machine ||
 					!!s.id?.startsWith(this.prefix) ||
 					(!s.machine && !s.id?.includes('/'))
 				: !s.machine && !s.id?.includes('/');
-		const id = spaces.find((s) => s.id && s.folder === cwd && mine(s))?.id;
-		return id ? id.slice(id.lastIndexOf('/') + 1) : `sp${randomBytes(16).toString('hex')}`;
+		const owned = new Set(spaces.filter((s) => s.id && mine(s)).map((s) => s.id!));
+		const here = view?.terminals
+			.filter((t) => t.state === 'live' && (t.foreground?.cwd ?? t.cwd) === cwd)
+			.map((t) => this.where(view, t).space)
+			.find((space) => owned.has(space));
+		const id = here ?? spaces.find((s) => s.id && s.folder === cwd && owned.has(s.id))?.id;
+		if (id) return id.slice(id.lastIndexOf('/') + 1);
+		const recent = this.freshSpaces.get(cwd);
+		if (recent && Date.now() - recent.at < 60_000) return recent.id;
+		const fresh = `sp${randomBytes(16).toString('hex')}`;
+		this.freshSpaces.set(cwd, { id: fresh, at: Date.now() });
+		return fresh;
 	}
 
 	private call<T>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {

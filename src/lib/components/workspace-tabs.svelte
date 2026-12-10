@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { panesStore } from '#lib/panes.svelte.js';
 	import { track } from '#lib/pending.svelte.js';
 	import { agentStore } from '#lib/agents.svelte.js';
 	import Icon from './icon.svelte';
@@ -43,21 +44,11 @@
 		onsiblings?: (panes: string[]) => void;
 	} = $props();
 
-	let workspaces = $state<WorkspaceNode[]>([]);
-
-	async function load() {
-		try {
-			const res = await fetch('/api/panes');
-			if (res.ok) workspaces = (await res.json()).workspaces ?? [];
-		} catch {
-			// Keep the last tabs rather than blanking the bar.
-		}
-	}
+	const workspaces = $derived<WorkspaceNode[]>(panesStore.value?.workspaces ?? []);
 
 	$effect(() => {
-		void load();
-		const timer = setInterval(() => void load(), 5000);
-		return () => clearInterval(timer);
+		panesStore.start();
+		return () => panesStore.stop();
 	});
 
 	/** The workspace the open pane belongs to. */
@@ -182,7 +173,7 @@
 			);
 			if (!res.ok) return;
 			const { paneId } = await res.json();
-			await load();
+			await panesStore.refresh();
 			// A new tab is a sideways move, like the tab strip it came from.
 			if (paneId && onselect) onselect(paneId);
 			else if (paneId) {

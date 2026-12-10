@@ -1443,6 +1443,12 @@
 								One step to the agents list. A conversation is the only screen with no tab bar — the
 								composer has the bottom of it.
 							</p>
+							<ToggleRow
+								label="Round trip in the header"
+								hint="Milliseconds to bordr beside the connection dot: green when Tailscale is direct, amber through a relay. Tap it for the detail."
+								checked={prefs.value.latencyPill}
+								onchange={(v) => prefs.set('latencyPill', v)}
+							/>
 							<SettingRow
 								label="Menu button"
 								value={prefs.value.menuButton}

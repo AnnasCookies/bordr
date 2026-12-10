@@ -1,6 +1,11 @@
 import { error, json } from '@sveltejs/kit';
 import { commandReceipt } from '#lib/server/command-receipt.js';
-import { HerdrRequestError, promptAgent, readVisible } from '#lib/server/herdr/index.js';
+import {
+	HerdrRequestError,
+	promptAgent,
+	readVisible,
+	SendNotConfirmedError
+} from '#lib/server/herdr/index.js';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ params, request }) => {
@@ -17,8 +22,8 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	} catch (e) {
 		if (e instanceof HerdrRequestError) throw error(409, e.message);
 		// Core holds a send while the terminal has a half-typed line, so a
-		// timeout is "not confirmed", not "lost": it often lands later.
-		if (e instanceof Error && /request timed out/.test(e.message))
+		// timeout on the send itself is "not confirmed", not "lost".
+		if (e instanceof SendNotConfirmedError)
 			throw error(
 				504,
 				'Not confirmed yet: herdr is holding it, often for a half-typed line in that terminal. It may still arrive, so check before sending again.'

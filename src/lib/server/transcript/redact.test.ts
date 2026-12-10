@@ -87,6 +87,43 @@ describe('redactSecrets', () => {
 			`CTXC_API_TOKEN is missing\nsha256 ${SECRET}`
 		);
 	});
+
+	it('stays fast on long runs of key characters, and still finds the secret after them', () => {
+		// Base64, hashes and minified code are long runs of [a-z0-9_-]. Unbounded,
+		// the key pattern retried each run from every position: seconds per poll.
+		const blob = 'tokenAbc_123-'.repeat(20_000);
+		const started = performance.now();
+		const out = redactSecrets(`${blob}\nMY_SERVICE_API_KEY=${SECRET}`);
+		expect(performance.now() - started).toBeLessThan(500);
+		expect(out).toContain('MY_SERVICE_API_KEY=[REDACTED]');
+		expect(out).not.toContain(SECRET);
+	});
+
+	it('redacts a key longer than 64 characters either side of the keyword', () => {
+		const long = 'A'.repeat(80);
+		for (const line of [
+			`${long}_API_KEY=${SECRET}`,
+			`export ${long}_TOKEN=${SECRET}`,
+			`API_KEY_${long}=${SECRET}`,
+			`"${long}_SECRET_${long}": "${SECRET}"`
+		]) {
+			expect(redactSecrets(line)).not.toContain(SECRET);
+		}
+	});
+
+	it('redacts a secret escaped many times over, as JSON inside JSON', () => {
+		for (const depth of [17, 31, 63]) {
+			const q = '\\'.repeat(depth) + '"';
+			expect(redactSecrets(`password=${q}hunter2${q}`)).not.toContain('hunter2');
+			expect(redactSecrets(`{${q}password${q}: ${q}hunter2${q}}`)).not.toContain('hunter2');
+		}
+	});
+
+	it('stays fast on a long run of backslashes', () => {
+		const started = performance.now();
+		redactSecrets('\\'.repeat(100_000));
+		expect(performance.now() - started).toBeLessThan(500);
+	});
 });
 
 describe('withSecretRedaction', () => {
