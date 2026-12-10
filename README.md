@@ -297,7 +297,9 @@ herdr-core installed it asks, or, with no terminal to ask in, wants
 `--backend tui` or `--backend core`. On core it installs no herdr unit: `hc`
 runs its own core under your user manager, so run `hc server start` once as
 yourself (it turns on linger, so the core outlives your logout) and then
-`sudo systemctl enable --now bordr`.
+`sudo systemctl enable --now bordr`. On core, leave `--session main` out:
+`--session` names the core to drive, and plain `hc server start` starts the
+`default` one.
 
 For a second instance, give it a name and keep its environment in `.env.<name>`:
 
@@ -308,7 +310,15 @@ sudo systemctl restart bordr-dulce
 sudo tailscale serve --bg --https=7802 unix:/run/bordr-dulce/bordr.sock
 ```
 
-Named instances have separate sockets, state and published releases. They do not
+On core, `--session` names the core the instance drives (hc's `HC_SESSION`):
+`--session work` renders `/run/user/<uid>/herdr-core/work.sock`, a core of its
+own, which `HC_SESSION=work hc server start` starts once. Left out, the instance
+drives the default core alongside `bordr`.
+
+Named instances have separate sockets, state and published releases. They run
+as the `--user` they were installed for, so two instances for one user are
+separate workspaces, not separate accounts: each can read the other's files and
+herdr sockets. They do not
 authorise control of the shared herdr unit or implicitly load production `.env`
 values. Named installs and `--bordr-only` leave the herdr unit untouched; neither
 restarts or stops any agents. Keep each
