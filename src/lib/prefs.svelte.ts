@@ -281,6 +281,8 @@ export interface Prefs {
 	/** The herdr tab name on list rows and in the sidebar. */
 	showTabName: boolean;
 	showBranches: boolean;
+	/** The round-trip pill beside the connection dot. */
+	latencyPill: boolean;
 	/** Name an unnamed tab after what is in it, rather than "tab 2". */
 	smartTabLabels: boolean;
 	/** Render the harness's live verb, elapsed time and tokens while it works. */
@@ -383,6 +385,7 @@ export const DEFAULTS: Prefs = {
 	clockFormat: 'auto',
 	showTabName: true,
 	showBranches: true,
+	latencyPill: true,
 	smartTabLabels: true,
 	showActivity: true,
 	harnessIcons: true,
@@ -556,6 +559,7 @@ export function normalisePrefs(raw: unknown): Prefs {
 		clockFormat: pick(stored.clockFormat, CLOCKS, DEFAULTS.clockFormat),
 		showTabName: bool(stored.showTabName, DEFAULTS.showTabName),
 		showBranches: bool(stored.showBranches, DEFAULTS.showBranches),
+		latencyPill: bool(stored.latencyPill, DEFAULTS.latencyPill),
 		smartTabLabels: bool(stored.smartTabLabels, DEFAULTS.smartTabLabels),
 		showActivity: bool(stored.showActivity, DEFAULTS.showActivity),
 		harnessIcons: bool(stored.harnessIcons, DEFAULTS.harnessIcons),
