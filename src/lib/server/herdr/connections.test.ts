@@ -77,7 +77,7 @@ const MACHINE = {
 
 describe('runtimeDir', () => {
 	/**
-	 * This host runs `bordr` and `bordr-dulce` as the same user. A shared
+	 * A host can run `bordr` and `bordr-work` as the same user. A shared
 	 * directory let one instance's connect delete the socket, and cancel the
 	 * forward, that the other was using.
 	 */
@@ -86,7 +86,7 @@ describe('runtimeDir', () => {
 		process.env.BORDR_DATA_DIR = '/srv/bordr/.data';
 		process.env.PORT = '5173';
 		const first = runtimeDir();
-		process.env.BORDR_DATA_DIR = '/srv/bordr-dulce/.data';
+		process.env.BORDR_DATA_DIR = '/srv/bordr-work/.data';
 		process.env.PORT = '5174';
 		const second = runtimeDir();
 		expect(first).not.toBe(second);

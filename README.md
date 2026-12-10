@@ -304,10 +304,10 @@ yourself (it turns on linger, so the core outlives your logout) and then
 For a second instance, give it a name and keep its environment in `.env.<name>`:
 
 ```bash
-deploy/install-system-units.sh --instance dulce --session dulce --bordr-only
-BORDR_LIVE_DIR="$HOME/.local/lib/bordr-dulce" bun scripts/publish-build.ts
-sudo systemctl restart bordr-dulce
-sudo tailscale serve --bg --https=7802 unix:/run/bordr-dulce/bordr.sock
+deploy/install-system-units.sh --instance work --session work --bordr-only
+BORDR_LIVE_DIR="$HOME/.local/lib/bordr-work" bun scripts/publish-build.ts
+sudo systemctl restart bordr-work
+sudo tailscale serve --bg --https=7802 unix:/run/bordr-work/bordr.sock
 ```
 
 On core, `--session` names the core the instance drives (hc's `HC_SESSION`):
