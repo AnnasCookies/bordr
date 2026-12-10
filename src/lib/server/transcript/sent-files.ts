@@ -41,11 +41,20 @@ const IMAGE_TYPES: Record<string, string> = {
  */
 const MAX_INLINE_BYTES = 2_000_000;
 
+/**
+ * Inlined bytes across one transcript: twenty screenshots would otherwise be
+ * 50 MB of base64 on every poll. The newest are kept, as the reader sees those.
+ */
+const MAX_TRANSCRIPT_INLINE_BYTES = 8_000_000;
+
 /** `O_NOFOLLOW` is POSIX; where it does not exist the realpath check stands alone. */
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 
-/** A file's `src` for an `<img>`, or null when it cannot or should not be shown. */
-export function fileSrc(path: string): string | null {
+/**
+ * A file's `src` for an `<img>`, or null when it cannot or should not be shown.
+ * `maxInline` caps the bytes it may carry as a `data:` URL.
+ */
+export function fileSrc(path: string, maxInline = MAX_INLINE_BYTES): string | null {
 	// Refused outright rather than normalised, as `resolveUpload` does: an
 	// agent has no reason to send `/a/../b.png`, and normalising is how a
 	// check and a read end up looking at different files.
@@ -90,7 +99,7 @@ export function fileSrc(path: string): string | null {
 	}
 	try {
 		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > MAX_INLINE_BYTES) return null;
+		if (!stat.isFile() || stat.size > Math.min(maxInline, MAX_INLINE_BYTES)) return null;
 		return `data:${media};base64,${readFileSync(fd).toString('base64')}`;
 	} catch {
 		// Removed or unreadable between the open and the read.
@@ -114,20 +123,29 @@ export function withSentFiles(adapter: Adapter): Adapter {
 	return {
 		resolve: (sessionId) => adapter.resolve(sessionId),
 		parse(jsonl: string): Message[] {
-			return adapter.parse(jsonl).map((message) => {
-				if (!message.blocks?.some((b) => sentPaths(b).length > 0)) return message;
-				const blocks: Block[] = [];
-				for (const block of message.blocks) {
-					blocks.push(block);
-					// After the tool row, not instead of it: the row says which
-					// file and whether it landed, and that is still worth having.
-					for (const path of sentPaths(block)) {
-						const src = fileSrc(path);
-						if (src) blocks.push({ kind: 'image', src, caption: '' });
+			let budget = MAX_TRANSCRIPT_INLINE_BYTES;
+			// Newest first, so the budget goes on the pictures nearest the end.
+			return adapter
+				.parse(jsonl)
+				.reverse()
+				.map((message) => {
+					if (!message.blocks?.some((b) => sentPaths(b).length > 0)) return message;
+					const blocks: Block[] = [];
+					for (const block of message.blocks) {
+						blocks.push(block);
+						// After the tool row, not instead of it: the row says which
+						// file and whether it landed, and that is still worth having.
+						for (const path of sentPaths(block)) {
+							const src = fileSrc(path, budget);
+							if (!src) continue;
+							if (src.startsWith('data:'))
+								budget -= Math.ceil(((src.length - src.indexOf(',') - 1) * 3) / 4);
+							blocks.push({ kind: 'image', src, caption: '' });
+						}
 					}
-				}
-				return { ...message, blocks };
-			});
+					return { ...message, blocks };
+				})
+				.reverse();
 		}
 	};
 }

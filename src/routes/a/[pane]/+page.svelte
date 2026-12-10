@@ -2712,17 +2712,24 @@
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({ text })
 				});
-				if (!sent.ok) throw await failure(sent, 'send');
-				const body = (await sent.json().catch(() => null)) as {
-					command?: { name?: string; message?: string } | null;
-					at?: unknown;
-				} | null;
-				if (optimistic)
-					acknowledgePending(paneId, optimistic, {
-						...receivedAt(body),
-						state: body?.command ? 'accepted' : 'queued',
-						...(body?.command?.message && { receipt: body.command.message })
-					});
+				// Herdr took it but has not confirmed it: it may still land, so the
+				// bubble stays as unconfirmed and the draft is not handed back to
+				// be sent twice.
+				if (sent.status === 504 && optimistic) {
+					acknowledgePending(paneId, optimistic, { state: 'unconfirmed' });
+				} else {
+					if (!sent.ok) throw await failure(sent, 'send');
+					const body = (await sent.json().catch(() => null)) as {
+						command?: { name?: string; message?: string } | null;
+						at?: unknown;
+					} | null;
+					if (optimistic)
+						acknowledgePending(paneId, optimistic, {
+							...receivedAt(body),
+							state: body?.command ? 'accepted' : 'queued',
+							...(body?.command?.message && { receipt: body.command.message })
+						});
+				}
 			}
 		} catch (e) {
 			if (optimistic) {
