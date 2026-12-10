@@ -2,6 +2,7 @@ import { building, dev } from '$app/env';
 import { env } from '#lib/server/env.js';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { startPushWatcher } from '#lib/server/push.js';
+import { compress } from '#lib/server/compress.js';
 import {
 	ALLOW_FLAG,
 	judgeBind,
@@ -160,5 +161,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	// NB: the app-shell CSP is emitted by SvelteKit (see vite.config.ts), not
 	// here — it must hash its own inline hydration script.
-	return response;
+	// A sub-request is SvelteKit fetching from itself during a render: no
+	// browser sits between to undo the gzip, so it reads the plain body.
+	return event.isSubRequest ? response : compress(event.request, response);
 };

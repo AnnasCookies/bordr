@@ -449,6 +449,50 @@ function firstTimestamp(text: string): number {
 	return 0;
 }
 
+type ClaudeScan = {
+	key: string;
+	summary: Omit<SubagentSummary, 'id' | 'done'>;
+	ended: boolean;
+	toolUses: ReadonlyMap<string, number>;
+};
+const claudeScans = new Map<string, ClaudeScan>();
+
+/**
+ * What the list needs from one sub-agent, read again only when its files change.
+ *
+ * Every poll used to read every sub-agent transcript in full (48 MB on one
+ * long session, every two seconds) for a line count, a timestamp and which of
+ * its tool calls had answered. A finished agent's files never change, so
+ * those few facts are kept against size and mtime, and the text is dropped.
+ */
+async function scanClaudeAgent(metaPath: string, path: string): Promise<ClaudeScan> {
+	const [meta, file] = await Promise.all([stat(metaPath), stat(path)]);
+	const key = `${meta.size}:${meta.mtimeMs}:${file.size}:${file.mtimeMs}`;
+	const cached = claudeScans.get(path);
+	if (cached?.key === key) return cached;
+	const fields = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
+	const text = await readFile(path, 'utf8');
+	const scan: ClaudeScan = {
+		key,
+		summary: {
+			agentType: typeof fields.agentType === 'string' ? fields.agentType : 'agent',
+			description: typeof fields.description === 'string' ? fields.description : '',
+			toolUseId: typeof fields.toolUseId === 'string' ? fields.toolUseId : '',
+			spawnDepth: typeof fields.spawnDepth === 'number' ? fields.spawnDepth : 1,
+			parentAgentId: typeof fields.parentAgentId === 'string' ? fields.parentAgentId : '',
+			entries: text.split('\n').filter((l) => l.trim()).length,
+			lastAt: lastTimestamp(text)
+		},
+		ended: claudeRunEnded(text),
+		toolUses: resolvedToolUseTimes(text)
+	};
+	claudeScans.delete(path);
+	claudeScans.set(path, scan);
+	// shortcut: oldest-first eviction at 512 files; raise it if long sessions churn it.
+	if (claudeScans.size > 512) claudeScans.delete(claudeScans.keys().next().value!);
+	return scan;
+}
+
 /**
  * Every sub-agent of a session, newest activity first.
  *
@@ -469,28 +513,15 @@ export async function listSubagents(
 		// Claude has no sidecar directory; Pi may still have child run folders.
 	}
 
-	const out: SubagentSummary[] = [];
+	const out: Array<SubagentSummary & { ended: boolean }> = [];
+	const toolUses = new Map<string, ReadonlyMap<string, number>>();
 	for (const name of names) {
 		if (!name.endsWith('.meta.json')) continue;
 		const id = name.replace(/\.meta\.json$/, '');
 		try {
-			const meta = JSON.parse(await readFile(join(dir, name), 'utf8')) as Record<string, unknown>;
-			const text = await readFile(join(dir, `${id}.jsonl`), 'utf8');
-			out.push({
-				id,
-				agentType: typeof meta.agentType === 'string' ? meta.agentType : 'agent',
-				description: typeof meta.description === 'string' ? meta.description : '',
-				toolUseId: typeof meta.toolUseId === 'string' ? meta.toolUseId : '',
-				spawnDepth: typeof meta.spawnDepth === 'number' ? meta.spawnDepth : 1,
-				parentAgentId: typeof meta.parentAgentId === 'string' ? meta.parentAgentId : '',
-				entries: text.split('\n').filter((l) => l.trim()).length,
-				lastAt: lastTimestamp(text),
-				// Filled in below, once every sibling's text has been read: a
-				// deeper agent's result lives in one of them.
-				done: false,
-				ended: claudeRunEnded(text),
-				text
-			} as SubagentSummary & { text: string; ended: boolean });
+			const scan = await scanClaudeAgent(join(dir, name), join(dir, `${id}.jsonl`));
+			toolUses.set(id, scan.toolUses);
+			out.push({ ...scan.summary, id, done: false, ended: scan.ended });
 		} catch {
 			// Unreadable, or a sidecar whose transcript has not appeared yet.
 		}
@@ -501,15 +532,15 @@ export async function listSubagents(
 	 * than per agent — four siblings of one parent would otherwise scan the
 	 * same megabyte four times.
 	 */
-	const withText = out as Array<SubagentSummary & { text: string; ended: boolean }>;
-	const byId = new Map(withText.map((a) => [a.id, a.text]));
-	const resolvedIn = new Map<string, Map<string, number>>();
-	const resolvedFor = (parentAgentId: string): Map<string, number> => {
+	const withText = out;
+	const resolvedIn = new Map<string, ReadonlyMap<string, number>>();
+	const resolvedFor = (parentAgentId: string): ReadonlyMap<string, number> => {
 		const key = parentAgentId || '\u0000session';
 		const cached = resolvedIn.get(key);
 		if (cached) return cached;
-		const source = parentAgentId ? (byId.get(`agent-${parentAgentId}`) ?? '') : sessionText;
-		const found = resolvedToolUseTimes(source);
+		const found = parentAgentId
+			? (toolUses.get(`agent-${parentAgentId}`) ?? new Map<string, number>())
+			: resolvedToolUseTimes(sessionText);
 		resolvedIn.set(key, found);
 		return found;
 	};
@@ -546,10 +577,7 @@ export async function listSubagents(
 	}
 	// The transcripts themselves were only ever needed to answer that; sending
 	// several megabytes of them to a phone would be absurd.
-	for (const agent of withText) {
-		delete (agent as { text?: string }).text;
-		delete (agent as { ended?: boolean }).ended;
-	}
+	for (const agent of withText) delete (agent as { ended?: boolean }).ended;
 
 	return [
 		...out,

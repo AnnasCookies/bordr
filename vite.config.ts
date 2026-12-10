@@ -91,7 +91,9 @@ export default defineConfig({
 			// rebuild ./build under the live service, which then lazy-loaded
 			// route chunks that no longer existed and answered 500 on every
 			// page but the one already in memory.
-			adapter: withAttic(adapter({ out }), out)
+			// precompress: gzip and brotli copies of every client file, served by
+			// accept-encoding. Nothing between here and the phone compresses.
+			adapter: withAttic(adapter({ out, precompress: true }), out)
 		})
 	],
 	test: {
