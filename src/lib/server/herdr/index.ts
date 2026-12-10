@@ -2,15 +2,15 @@ import { env } from '#lib/server/env.js';
 import { error } from '@sveltejs/kit';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { tabName } from '#lib/tab-label.js';
+import { isDefaultSpaceName, tabName } from '#lib/tab-label.js';
 import type { AgentStatus, AgentSummary } from '#lib/types.js';
 import { existsSync } from 'node:fs';
 import { HerdrClient, HerdrRequestError } from './client';
 import { CORE_GENERATION, judgeCompatibility, type Compatibility } from './compat';
 import { CoreClient } from './core';
 import { SubscriptionManager } from './subscriptions';
-import { ensureConnection } from './connections';
-import { setCoreMachines } from './machines';
+import { activeConnections, connectionKey, ensureConnection } from './connections';
+import { setCoreMachines, type Machine } from './machines';
 import { formatPane, parsePane } from './address';
 import { promptWithPaneFallback } from './prompt-retry';
 import { looksLikePasswordPrompt, ttyAsksSecret } from './secret-prompt';
@@ -244,7 +244,11 @@ export function toSummary(
 	const { machineId } = parsePane(paneId);
 	const readdress = (bare: string) => (bare ? formatPane(machineId, bare) : '');
 	// Label maps come from the pane's own Herdr instance, keyed by its bare ids.
-	const workspaceLabel = workspaceLabels.get(bareWorkspace);
+	// herdr names a space after its folder, so one started in a home folder or
+	// a drive root is called `~`, `D:` or `/`. Like a default number, that
+	// says nothing, and it outranked the tab name the work was given.
+	const herdrLabel = workspaceLabels.get(bareWorkspace) ?? '';
+	const workspaceLabel = isDefaultSpaceName(herdrLabel) ? '' : herdrLabel;
 	// bordr has to name an agent to start it, and with nothing typed that name
 	// is the harness (`claude`, or `claude-w38-p1` when taken). That says
 	// nothing, and ranking it first hid the workspace's real name.
@@ -259,7 +263,7 @@ export function toSummary(
 		)
 			? raw.name
 			: '';
-	const named = given || (workspaceLabel && !/^\d+$/.test(workspaceLabel) ? workspaceLabel : '');
+	const named = given || workspaceLabel;
 	// A default tab is labelled with its own number, which says nothing the
 	// pane address does not already say.
 	const tabLabel = tabName(tabLabels.get(bareTab) ?? '');
@@ -287,7 +291,7 @@ export function toSummary(
 			: {}),
 		...(machineId && scope ? { readScope: scope } : {}),
 		workspaceId: readdress(bareWorkspace),
-		workspaceLabel: workspaceLabel && !/^\d+$/.test(workspaceLabel) ? workspaceLabel : '',
+		workspaceLabel,
 		tabId: readdress(bareTab),
 		tabLabel: /^\d+$/.test(tabLabel) ? '' : tabLabel
 	};
@@ -336,6 +340,95 @@ export async function listAgents(read = readState()): Promise<AgentSummary[]> {
 		tabLabels()
 	]);
 	return sortAgents(result.agents.map((a) => toSummary(a, labels, tabs, read)));
+}
+
+/**
+ * One machine's agents, addressed as that machine's panes and stamped with
+ * the scope they came from, the same way `rawAgent` does for one pane.
+ */
+export async function remoteAgentSnapshot(
+	client: HerdrClient,
+	machine: Machine
+): Promise<RemoteSnapshot> {
+	const [result, labels, tabs] = await Promise.all([
+		client.request<{ agents: Record<string, unknown>[] }>('agent.list'),
+		workspaceLabels(client),
+		tabLabels(client)
+	]);
+	return {
+		at: Date.now(),
+		label: machine.label,
+		labels,
+		tabs,
+		agents: result.agents.map((a) => ({
+			...a,
+			pane_id: formatPane(machine.id, String(a.pane_id ?? '')),
+			bordr_read_scope: client.sourceScope
+		}))
+	};
+}
+
+interface RemoteSnapshot {
+	at: number;
+	label: string;
+	agents: Record<string, unknown>[];
+	labels: Map<string, string>;
+	tabs: Map<string, string>;
+}
+
+/**
+ * Other machines' agents, last known good, refreshed in the background.
+ *
+ * Same rule as the tree: the list never waits on ssh, because a machine that
+ * is down costs a connect timeout, and the list is on a three-second beat.
+ */
+const remoteAgents = new Map<string, RemoteSnapshot>();
+const remoteRefreshing = new Set<string>();
+const REMOTE_REFRESH_MS = 3000;
+
+function refreshRemoteAgents(): void {
+	void (async () => {
+		let connections: Awaited<ReturnType<typeof activeConnections>>;
+		try {
+			connections = await activeConnections();
+		} catch {
+			return;
+		}
+		const live = new Set(connections.map((c) => connectionKey(c.machine)));
+		// A machine that has gone (or been switched off) stops being listed.
+		for (const key of [...remoteAgents.keys()]) if (!live.has(key)) remoteAgents.delete(key);
+		await Promise.all(
+			connections.map(async (c) => {
+				const key = connectionKey(c.machine);
+				const entry = remoteAgents.get(key);
+				if ((entry && Date.now() - entry.at < REMOTE_REFRESH_MS) || remoteRefreshing.has(key))
+					return;
+				remoteRefreshing.add(key);
+				try {
+					remoteAgents.set(key, await remoteAgentSnapshot(c.client, c.machine));
+				} catch (e) {
+					// Its last good list stands until the machine is gone.
+					console.error(`bordr: machine ${c.machine.label} agents failed —`, String(e));
+				} finally {
+					remoteRefreshing.delete(key);
+				}
+			})
+		);
+	})();
+}
+
+/**
+ * This host's agents plus every connected machine's, for the list, the
+ * stream and notifications. `listAgents` stays local-only: the subscription
+ * manager and restart counting talk to this host's herdr alone.
+ */
+export async function listAllAgents(read = readState()): Promise<AgentSummary[]> {
+	const local = await listAgents(read);
+	refreshRemoteAgents();
+	const remote = [...remoteAgents.values()].flatMap((m) =>
+		m.agents.map((a) => ({ ...toSummary(a, m.labels, m.tabs, read), machine: m.label }))
+	);
+	return remote.length ? sortAgents([...local, ...remote]) : local;
 }
 
 /**

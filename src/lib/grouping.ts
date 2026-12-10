@@ -231,6 +231,28 @@ export function partitionAgents(
 		return { blocked, groups };
 	}
 
+	if (groupBy === 'machine') {
+		// This host first, as in the sidebar; then machines in the order seen.
+		const names = [...new Set(['', ...roots.map((a) => a.machine ?? '')])];
+		const groups = names
+			.map((machine) => {
+				const list = sortAgents(
+					roots.filter((a) => (a.machine ?? '') === machine),
+					sort,
+					look
+				);
+				return {
+					key: `machine:${machine}`,
+					left: `${machine || 'This computer'} · ${list.length}`,
+					right: '',
+					agents: list,
+					kids: kidsOf(list)
+				};
+			})
+			.filter((g) => g.agents.length > 0);
+		return { blocked, groups };
+	}
+
 	if (groupBy === 'harness') {
 		const names = [...new Set(roots.map((a) => a.agent))].sort((a, b) => a.localeCompare(b, 'en'));
 		const groups = names.map((agent) => {

@@ -110,3 +110,16 @@ it('reads a clone and a linked worktree from git rev-parse output', () => {
 	});
 	expect(parseRepo('')).toBeUndefined();
 });
+
+it('names a space called after its folder (`D:`, `~`) by its first named tab', async () => {
+	fixture.panes = [pane('p1')];
+	for (const [label, shown] of [
+		['D:', 'x'],
+		['~', 'x'],
+		['bordr', 'bordr'],
+		['2', '2']
+	]) {
+		fixture.workspaces = [{ workspace_id: 'w', label }];
+		expect((await paneTree())[0].label).toBe(shown);
+	}
+});

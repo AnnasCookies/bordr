@@ -4,7 +4,7 @@ import { parseHex, readableTextOn } from '#lib/contrast.js';
 import type { ListFilter } from './grouping';
 import { clampSidebar, DEFAULT_SIDEBAR } from './sidebar';
 
-export type GroupBy = 'workspace' | 'status' | 'harness' | 'none';
+export type GroupBy = 'workspace' | 'machine' | 'status' | 'harness' | 'none';
 export type SortBy = 'status-title' | 'title' | 'recent';
 export type PreviewMode = 'activity' | 'cwd' | 'none';
 export type Theme = 'light' | 'dark' | 'system';
@@ -464,7 +464,7 @@ const KEY = 'bordr-prefs';
  * deliberately reset.
  */
 const VERSION = 2;
-const GROUPS: GroupBy[] = ['workspace', 'status', 'harness', 'none'];
+const GROUPS: GroupBy[] = ['workspace', 'machine', 'status', 'harness', 'none'];
 const FILTERS: ListFilter[] = ['blocked', 'working', 'done', 'idle', 'unknown', 'dirty'];
 const SORTS: SortBy[] = ['status-title', 'title', 'recent'];
 const PREVIEWS: PreviewMode[] = ['activity', 'cwd', 'none'];

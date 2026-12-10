@@ -352,6 +352,7 @@
 
 	const GROUP_CHIPS: Array<{ v: GroupBy; l: string }> = [
 		{ v: 'workspace', l: 'Workspace' },
+		{ v: 'machine', l: 'Machine' },
 		{ v: 'status', l: 'Status' },
 		{ v: 'harness', l: 'Harness' },
 		{ v: 'none', l: 'None' }

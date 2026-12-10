@@ -37,6 +37,12 @@
 			<span class="min-w-0 truncate text-[14px] font-medium {dim ? 'text-muted' : ''}">
 				{agentTitle(agent.title, agent.workspaceLabel, agent.paneId, agent.agent)}
 			</span>
+			{#if agent.machine}
+				<span
+					class="shrink-0 rounded bg-chip px-1 font-mono text-[9.5px] text-muted"
+					title="Runs on {agent.machine}">{agent.machine}</span
+				>
+			{/if}
 			{#if prefs.value.showTabName && agent.tabLabel}
 				<span class="min-w-0 shrink truncate font-mono text-[10.5px] text-faint"
 					>{agent.tabLabel}</span
