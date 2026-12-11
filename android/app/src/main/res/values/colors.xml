@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web app's own tokens (src/routes/layout.css), light then night. -->
+    <color name="page">#F4F5F7</color>
+    <color name="ink">#111418</color>
+    <color name="muted">#6B7280</color>
+    <color name="blocked">#D97706</color>
+    <color name="widget_card">#171717</color>
+    <color name="widget_edge">#1FFFFFFF</color>
+    <color name="launcher_background">#000000</color>
+</resources>

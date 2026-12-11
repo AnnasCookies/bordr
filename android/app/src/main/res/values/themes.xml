@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Follows the system's light or dark setting, so the page inside sees
+         the same `prefers-color-scheme` a browser tab would. -->
+    <style name="Theme.Bordr" parent="@style/Theme.Bordr.Base">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+        <item name="android:colorAccent">@color/blocked</item>
+    </style>
+
+    <!-- The night folder swaps this parent for the dark one. -->
+    <style name="Theme.Bordr.Base" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+</resources>

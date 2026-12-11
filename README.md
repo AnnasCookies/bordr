@@ -66,6 +66,9 @@ to reach it; [Prerequisites](#prerequisites) has the detail.
 Installs to the home screen as a PWA. The automated browser tests run in Chromium; other phone
 browsers are used day to day but not tested automatically.
 
+On Android there is also an app you build and sideload yourself, with a home-screen widget that
+shows which agents need you: see [android/README.md](android/README.md).
+
 ## What it looks like
 
 <table>
@@ -475,6 +478,7 @@ bun run test:e2e     # phone-viewport Playwright against the adapter output; som
 bun run lint && bun run check
 bun run deploy       # build + restart + smoke-test the deployed page
 bun run smoke <url>  # load the deployed page in a real browser and assert it works
+bun run apk          # build the Android app in a container; needs Docker (see android/README.md)
 bun run scripts/probe-harness.ts <kind>   # drive one harness through the whole phone flow and report
 ```
 

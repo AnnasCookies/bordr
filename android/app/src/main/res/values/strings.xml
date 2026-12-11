@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">bordr</string>
+    <string name="widget_name">Needs you</string>
+    <string name="widget_description">Which agents are waiting on you, on every machine, and a tap into the right conversation.</string>
+    <string name="shortcut_address_short">Address</string>
+    <string name="shortcut_address_long">Change bordr address</string>
+    <string name="setup_title">Where is your bordr?</string>
+    <string name="setup_body">Enter the address you open bordr at in a browser. This phone must be able to reach it, which usually means Tailscale is connected.</string>
+    <string name="setup_hint">https://your-machine.your-tailnet.ts.net</string>
+    <string name="setup_check">Check and save</string>
+    <string name="setup_save_anyway">Save without checking</string>
+    <string name="setup_alerts">Notify me when an agent is waiting</string>
+    <string name="setup_alerts_note">Checked about every 15 minutes while the app is closed, which is as often as Android allows.</string>
+    <string name="setup_checking">Checking %1$s…</string>
+    <string name="setup_failed">That address did not answer as bordr: %1$s</string>
+    <string name="problem_detail">%1$s\n\n%2$s</string>
+    <string name="problem_title">Can\'t reach bordr</string>
+    <string name="problem_retry">Try again</string>
+    <string name="problem_change">Change address</string>
+</resources>

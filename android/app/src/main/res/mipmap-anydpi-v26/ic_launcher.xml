@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's own icon (static/patrl-512.png) on its own black, inset so
+     the launcher's mask never cuts into the collie. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/launcher_background" />
+    <foreground>
+        <inset
+            android:drawable="@drawable/ic_launcher_art"
+            android:inset="12%" />
+    </foreground>
+    <monochrome>
+        <inset
+            android:drawable="@drawable/ic_stat_bordr"
+            android:inset="28%" />
+    </monochrome>
+</adaptive-icon>
