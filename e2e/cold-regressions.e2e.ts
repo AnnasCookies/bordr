@@ -1441,6 +1441,52 @@ test('queued picker confirmation cannot follow an identical question to a replac
 	expect(state.answers).toEqual([]);
 });
 
+test.describe('machine filter', () => {
+	test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+	test('narrows the list to one machine, keeps blocked agents, and says so', async ({ page }) => {
+		const remote = (paneId: string, status: string) => ({
+			...agents[0],
+			paneId: `laptop~${paneId}`,
+			title: `Remote ${paneId}`,
+			status,
+			machine: 'laptop'
+		});
+		await fixture(page, {}, [agents[0], remote('b', 'working'), remote('c', 'blocked')]);
+		await page.goto('/');
+		const main = page.locator('main');
+		const row = (pane: string) => main.locator(`a[href="/a/${pane}"]`).first();
+		await expect(row('laptop~b')).toBeVisible();
+
+		const machines = page.getByRole('group', { name: 'Show one machine' });
+		await expect(machines.getByRole('button')).toHaveText([
+			'All',
+			/This computer\s*1/,
+			/laptop\s*2/
+		]);
+
+		await machines.getByRole('button', { name: /This computer/ }).click();
+		await expect(row('a')).toBeVisible();
+		await expect(main.locator('a[href="/a/laptop~b"]')).toHaveCount(0);
+		// A filter never hides a question, whichever machine asks it.
+		await expect(main.getByText('Remote c').first()).toBeVisible();
+		await expect(main.getByText('Filtered to this computer · 1 hidden')).toBeVisible();
+
+		await main.getByRole('button', { name: 'Show all' }).click();
+		await expect(row('laptop~b')).toBeVisible();
+		await expect(machines.getByRole('button', { name: 'All' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+	});
+
+	test('shows no machine row while every agent is on this computer', async ({ page }) => {
+		await fixture(page);
+		await page.goto('/');
+		await expect(page.locator('main a[href="/a/a"]').first()).toBeVisible();
+		await expect(page.getByRole('group', { name: 'Show one machine' })).toHaveCount(0);
+	});
+});
+
 test.describe('filtered mobile navigation', () => {
 	test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 	test('swipes include shells but exclude idle agents outside the working list', async ({
