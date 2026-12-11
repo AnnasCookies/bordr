@@ -2,6 +2,7 @@ package dev.bordr.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.security.SecureRandom
 
 /** The little the app remembers: where bordr is, and the last thing it said. */
 class Store(context: Context) {
@@ -17,6 +18,19 @@ class Store(context: Context) {
     var alerts: Boolean
         get() = prefs.getBoolean(KEY_ALERTS, true)
         set(value) = prefs.edit().putBoolean(KEY_ALERTS, value).apply()
+
+    /**
+     * A secret only this app knows, made on first use.
+     *
+     * The launcher activity has to be exported, so any app on the phone can
+     * send it an intent. The widget, the tile and the notifications put this
+     * token in theirs, and an intent without it cannot choose which page opens.
+     */
+    val openToken: String
+        get() = prefs.getString(KEY_TOKEN, null) ?: ByteArray(16)
+            .also(SecureRandom()::nextBytes)
+            .joinToString("") { "%02x".format(it) }
+            .also { prefs.edit().putString(KEY_TOKEN, it).apply() }
 
     /** The notification permission is asked for once, not on every launch. */
     var askedToNotify: Boolean
@@ -39,5 +53,6 @@ class Store(context: Context) {
         const val KEY_ASKED = "asked-to-notify"
         const val KEY_MODEL = "model"
         const val KEY_ASKING = "asking"
+        const val KEY_TOKEN = "open-token"
     }
 }

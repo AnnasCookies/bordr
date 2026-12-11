@@ -31,6 +31,7 @@ import android.window.OnBackInvokedDispatcher
 import dev.bordr.app.data.InstanceUrl
 import dev.bordr.app.data.Store
 import dev.bordr.app.sync.RefreshWorker
+import java.security.MessageDigest
 
 /**
  * bordr itself: the person's own instance in a full-screen web view.
@@ -70,7 +71,7 @@ class MainActivity : Activity() {
         askToNotify()
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            load(intent?.getStringExtra(EXTRA_PATH))
+            load(trustedPath(intent))
         }
     }
 
@@ -83,7 +84,22 @@ class MainActivity : Activity() {
         }
         // A widget row or a notification names the conversation to open. A plain
         // launcher tap names nothing, and must leave the page where it was.
-        intent.getStringExtra(EXTRA_PATH)?.let(::load)
+        trustedPath(intent)?.let(::load)
+    }
+
+    /**
+     * The page an intent asks for, if this app made the intent.
+     *
+     * This activity is the launcher entry, so it is exported and any app can
+     * start it with extras of its choosing. Only an intent carrying the token
+     * from this app's private storage names a page; any other just opens bordr.
+     */
+    private fun trustedPath(intent: Intent?): String? {
+        if (intent?.action != ACTION_OPEN) return null
+        val offered = intent.getStringExtra(EXTRA_TOKEN) ?: return null
+        val expected = Store(this).openToken
+        val matches = MessageDigest.isEqual(offered.toByteArray(), expected.toByteArray())
+        return if (matches) intent.getStringExtra(EXTRA_PATH) else null
     }
 
     override fun onStart() {
@@ -295,6 +311,7 @@ class MainActivity : Activity() {
         const val ACTION_OPEN = "dev.bordr.app.OPEN"
         const val ACTION_SETUP = "dev.bordr.app.SETUP"
         const val EXTRA_PATH = "path"
+        private const val EXTRA_TOKEN = "token"
         private const val REQUEST_FILE = 1
         private const val REQUEST_NOTIFY = 2
 
@@ -310,6 +327,7 @@ class MainActivity : Activity() {
                 .setAction(ACTION_OPEN)
                 .setData(Uri.Builder().scheme("bordr").authority("open").appendPath(path).build())
                 .putExtra(EXTRA_PATH, path)
+                .putExtra(EXTRA_TOKEN, Store(context).openToken)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 }

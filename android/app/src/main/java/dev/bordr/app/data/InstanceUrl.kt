@@ -41,20 +41,23 @@ object InstanceUrl {
     }
 
     /**
+     * The only two places the widget, the tile and a notification ever open:
+     * the list, and one agent's conversation. No query and no fragment, so
+     * nothing that arrives in an intent can pre-fill or trigger anything on
+     * the page it lands on.
+     */
+    private val OPENABLE = Regex("""^/(a/[A-Za-z0-9%._~-]+)?$""")
+
+    /**
      * The full address of a page inside the instance.
      *
-     * [path] arrives from a widget tap or a notification, and the launcher
-     * activity is exported, so any app on the phone can send one. It is only
-     * ever joined on as a path: anything that is not a plain absolute path
-     * opens the front page instead, so an intent cannot point the app's
-     * browser at another site.
+     * [path] arrives in an intent. Anything that is not exactly one of the
+     * two shapes above opens the list instead, so an intent can neither point
+     * the app's browser at another site nor steer it to an arbitrary page of
+     * this one.
      */
-    fun resolve(instance: String, path: String?): String {
-        val safe = path?.takeIf {
-            it.startsWith("/") && !it.startsWith("//") && it.none { char -> char == '\\' || char.isISOControl() }
-        } ?: "/"
-        return instance + safe
-    }
+    fun resolve(instance: String, path: String?): String =
+        instance + (path?.takeIf(OPENABLE::matches) ?: "/")
 
     /** Is [url] a page of the instance, rather than somewhere a link led away to? */
     fun sameOrigin(instance: String, url: String): Boolean {

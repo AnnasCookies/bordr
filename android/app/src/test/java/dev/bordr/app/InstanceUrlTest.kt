@@ -35,18 +35,27 @@ class InstanceUrlTest {
     }
 
     @Test
-    fun `a page inside the instance is its address plus the path`() {
+    fun `the list and a conversation are the only pages an intent can open`() {
+        assertEquals("https://box.example.ts.net/", InstanceUrl.resolve("https://box.example.ts.net", "/"))
         assertEquals("https://box.example.ts.net/a/w1%3Ap2", InstanceUrl.resolve("https://box.example.ts.net", "/a/w1%3Ap2"))
-        assertEquals("https://box.example.ts.net/bordr/search", InstanceUrl.resolve("https://box.example.ts.net/bordr", "/search"))
+        assertEquals("https://box.example.ts.net/bordr/a/w1", InstanceUrl.resolve("https://box.example.ts.net/bordr", "/a/w1"))
     }
 
     @Test
-    fun `a path that could lead off the instance opens the front page instead`() {
+    fun `a path that leads off the instance opens the list instead`() {
         val home = "https://box.example.ts.net"
         for (hostile in listOf("//evil.example/x", "https://evil.example", "evil.example", "/\\evil.example", "/a/\nx", "@evil.example")) {
             assertEquals("$hostile must not be followed", "$home/", InstanceUrl.resolve(home, hostile))
         }
         assertEquals("$home/", InstanceUrl.resolve(home, null))
+    }
+
+    @Test
+    fun `a path that steers to another page of the instance opens the list instead`() {
+        val home = "https://box.example.ts.net"
+        for (steering in listOf("/search", "/?new=1", "/a/w1?share=run%20this", "/a/w1#x", "/a/w1/../../raw/x", "/a/", "/settings/system", "/raw/home/x.html")) {
+            assertEquals("$steering must not be followed", "$home/", InstanceUrl.resolve(home, steering))
+        }
     }
 
     @Test
