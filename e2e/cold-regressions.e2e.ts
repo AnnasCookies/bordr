@@ -416,6 +416,46 @@ test('desktop agent sessions focus the composer by click and keyboard', async ({
 	await expect(page.locator('textarea').first()).toBeFocused();
 });
 
+for (const herdrLayout of [true, false]) {
+	test(`sidebar with Herdr's layout ${herdrLayout ? 'on sections and nests' : 'off is one flat list'}`, async ({
+		page
+	}) => {
+		// One agent started a helper, and a second agent is idle, so there are two statuses.
+		const helper = { ...agents[0], paneId: 'k', title: 'Fixture helper' };
+		const idle = { ...agents[1], status: 'idle' };
+		const fleet = [agents[0], idle, agents[2], helper];
+		const state = await fixture(page, { sidebarOpen: true, herdrLayout }, fleet);
+		const [split, other] = workspaces[0].tabs;
+		const helperPane = { ...split.panes[0], paneId: 'k', focused: false, parentPaneId: 'a' };
+		state.treeData = [
+			{
+				...workspaces[0],
+				tabs: [
+					{ ...split, panes: [...split.panes, helperPane] },
+					{ ...other, panes: [{ ...other.panes[0], status: 'idle' }] }
+				]
+			}
+		];
+		await move(page, '/');
+		const sidebar = page.getByRole('navigation', { name: 'Session' });
+		const list = sidebar.locator('[data-agent-list]');
+		const helperRow = list.locator('a[href="/a/k"]');
+		await expect(helperRow).toBeVisible();
+		await expect(list.locator('a[href="/a/b"]')).toBeVisible();
+		const headers = list.getByRole('button', { name: /^(working|idle)/ });
+		const fold = list.getByRole('button', { name: 'Hide 1 started by this agent' });
+		if (herdrLayout) {
+			await expect(headers).toHaveCount(2);
+			await expect(fold).toBeVisible();
+			await expect(helperRow).toHaveAttribute('style', /padding-left/);
+		} else {
+			await expect(headers).toHaveCount(0);
+			await expect(fold).toHaveCount(0);
+			await expect(helperRow).not.toHaveAttribute('style', /padding-left/);
+		}
+	});
+}
+
 test('right-clicking a tab opens rename for that tab', async ({ page }) => {
 	const state = await fixture(page, { tabStrip: 'always' });
 	state.picker = false;

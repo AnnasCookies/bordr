@@ -8,12 +8,10 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
 		agentTitle,
-		compareAgentPriority,
-		nestAgents,
 		familyStatus,
 		nestWorktrees,
 		sectionLabel,
-		trimFamily,
+		sidebarFamilies,
 		unfolded,
 		spaceHue,
 		spaceInitial
@@ -152,40 +150,36 @@
 	 *
 	 * Panes carry no parent on the TUI backend, so there every family is one row.
 	 */
-	const families = $derived.by(() => {
-		// Flat: an agent's helpers sit at the top with everyone else, not under it.
-		const panes =
-			prefs.value.treeKids === 'flat'
-				? allPanes.map((p) => ({ ...p, parentPaneId: undefined }))
-				: allPanes;
-		const rank = (pane: Row) => ({
-			status: familyStatus({
-				status: (live.get(pane.paneId) ?? pane).status,
-				parentPaneId: pane.parentPaneId
-			}),
-			seq: live.get(pane.paneId)?.seq ?? 0,
-			since: agentStore.changedAt[pane.paneId] ?? 0
-		});
-		const made =
-			prefs.value.agentOrder === 'grouped'
-				? nestAgents(panes)
-				: nestAgents(panes, (a, b) => compareAgentPriority(rank(a), rank(b)));
-		// What each family shows below its root. The root's urgency still decides
-		// where it sorts, so a parent with hidden helpers still rises for them.
-		const { treeKids, showShells } = prefs.value;
-		return made.map((f) => ({
-			...f,
-			members: trimFamily(
-				f.members,
-				(m) => treeKids !== 'hidden' && (showShells || m.pane.hasAgent)
-			)
-		}));
-	});
+	const families = $derived.by(() =>
+		sidebarFamilies(
+			allPanes,
+			{
+				herdrLayout: prefs.value.herdrLayout,
+				order: prefs.value.agentOrder,
+				treeKids: prefs.value.treeKids,
+				showShells: prefs.value.showShells
+			},
+			(pane) => ({
+				status: familyStatus({
+					status: (live.get(pane.paneId) ?? pane).status,
+					parentPaneId: pane.parentPaneId
+				}),
+				seq: live.get(pane.paneId)?.seq ?? 0,
+				since: agentStore.changedAt[pane.paneId] ?? 0
+			})
+		)
+	);
 
-	/** Consecutive families under one header: a status in priority order, a space in grouped. */
+	/**
+	 * Consecutive families under one header: a status in priority order, a space in grouped.
+	 * Without Herdr's layout, priority order is one list with no headers, as it was before.
+	 */
 	const sections = $derived.by(() => {
 		const byPriority = prefs.value.agentOrder === 'priority';
 		const out: { key: string; label: string; status?: string; families: typeof families }[] = [];
+		if (byPriority && !prefs.value.herdrLayout) {
+			return families.length ? [{ key: 'all', label: '', families }] : out;
+		}
 		for (const family of families) {
 			const pane = byPriority ? family.urgent : family.root;
 			const key = byPriority
@@ -655,23 +649,23 @@
 			{#each sections as section, i (`${i}:${section.key}`)}
 				{@const closed = foldedSections.has(section.key)}
 				<!-- Herdr's section header: the name, how many families, and a fold. -->
-				<button
-					type="button"
-					class="flex w-full items-center gap-1.5 px-2 pt-2 pb-0.5 text-left text-[11px] text-muted hover:text-ink"
-					aria-expanded={!closed}
-					onclick={() => fold(foldedSections, section.key)}
-				>
-					<span class="w-2 shrink-0 font-mono text-[9px] text-faint" aria-hidden="true"
-						>{closed ? '▶' : '▼'}</span
+				{#if section.label}<button
+						type="button"
+						class="flex w-full items-center gap-1.5 px-2 pt-2 pb-0.5 text-left text-[11px] text-muted hover:text-ink"
+						aria-expanded={!closed}
+						onclick={() => fold(foldedSections, section.key)}
 					>
-					<!-- Herdr colours the name by its status and leaves the count dim. -->
-					<span
-						class="min-w-0 truncate font-medium {section.status
-							? (STATUS_INK[section.status] ?? '')
-							: ''}">{section.label}</span
-					>
-					<span class="shrink-0 font-mono text-[10px] text-faint">{section.families.length}</span>
-				</button>
+						<span class="w-2 shrink-0 font-mono text-[9px] text-faint" aria-hidden="true"
+							>{closed ? '▶' : '▼'}</span
+						>
+						<!-- Herdr colours the name by its status and leaves the count dim. -->
+						<span
+							class="min-w-0 truncate font-medium {section.status
+								? (STATUS_INK[section.status] ?? '')
+								: ''}">{section.label}</span
+						>
+						<span class="shrink-0 font-mono text-[10px] text-faint">{section.families.length}</span>
+					</button>{/if}
 
 				{#if !closed}
 					{#each section.families as family (family.root.paneId)}

@@ -1,6 +1,6 @@
 import { pickerIdentity } from './picker-shortcut';
 import type { AgentStatus, AgentSummary, WorkspaceNode } from '#lib/types.js';
-import type { GroupBy, SortBy } from '#lib/prefs.svelte.js';
+import type { AgentOrder, GroupBy, SortBy, TreeKids } from '#lib/prefs.svelte.js';
 
 /**
  * bordr's own look, or Herdr's: its section names and order, status colours and
@@ -634,6 +634,49 @@ export function trimFamily<T extends FamilyPane>(
 		}
 		return { ...m, kids, last };
 	});
+}
+
+/** What the side list needs to rank one agent: its family status, change counter and when it changed. */
+export interface SidebarRank {
+	status: string;
+	seq: number;
+	since?: number;
+}
+
+/**
+ * The side list's agent families, as the layout settings ask for them.
+ *
+ * Herdr's layout (`herdrLayout`) nests sub-agents and shells under the agent
+ * that started them and breaks a tie in status by how recently it changed.
+ * Off, every agent is its own row and the tie falls to the change counter
+ * alone, which is the order the list had before the layout came in. Hiding
+ * started agents is a filter rather than layout, so it holds either way: it
+ * needs the parent links to know what to hide, so only "mixed in" drops them.
+ */
+export function sidebarFamilies<T extends FamilyPane>(
+	panes: T[],
+	opts: { herdrLayout: boolean; order: AgentOrder; treeKids: TreeKids; showShells: boolean },
+	rank: (pane: T) => SidebarRank
+): AgentFamily<T>[] {
+	const kids = !opts.herdrLayout && opts.treeKids === 'nested' ? 'flat' : opts.treeKids;
+	const rows = kids === 'flat' ? panes.map((p) => ({ ...p, parentPaneId: undefined })) : panes;
+	const ranked = (p: T) => {
+		const r = rank(p);
+		return opts.herdrLayout ? r : { status: r.status, seq: r.seq };
+	};
+	const made =
+		opts.order === 'grouped'
+			? nestAgents(rows)
+			: nestAgents(rows, (a, b) => compareAgentPriority(ranked(a), ranked(b)));
+	// What each family shows below its root. The root's urgency still decides
+	// where it sorts, so a parent with hidden helpers still rises for them.
+	return made.map((f) => ({
+		...f,
+		members: trimFamily(
+			f.members,
+			(m) => kids !== 'hidden' && (opts.showShells || m.pane.hasAgent !== false)
+		)
+	}));
 }
 
 /** The members still on show: none under a folded member, at any depth. */

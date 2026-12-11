@@ -23,6 +23,7 @@ import {
 	partitionAgents,
 	pickerKey,
 	rollupCounts,
+	sidebarFamilies,
 	sortAgents
 } from './grouping';
 import type { AgentStatus, AgentSummary, WorkspaceNode } from './types';
@@ -770,5 +771,74 @@ describe('machine filter', () => {
 		const split = partitionAgents(family, 'none', 'title', 'working');
 		expect(split.groups[0].agents.map((a) => a.paneId)).toEqual(['p']);
 		expect(family.length - shownCount(split)).toBe(1);
+	});
+});
+
+describe('sidebarFamilies', () => {
+	const pane = (paneId: string, hasAgent: boolean, parentPaneId?: string) => ({
+		paneId,
+		hasAgent,
+		parentPaneId
+	});
+	const shape = (families: ReturnType<typeof sidebarFamilies<ReturnType<typeof pane>>>) =>
+		families.map((f) => f.members.map((m) => `${'  '.repeat(m.depth)}${m.pane.paneId}`));
+	const panes = [
+		pane('old', true),
+		pane('new', true),
+		pane('p', true),
+		pane('kid', true, 'p'),
+		pane('ci', false, 'p')
+	];
+	// `old` and `new` tie on status; `old` has the higher change counter, `new` changed last.
+	const ranks: Record<string, { status: string; seq: number; since: number }> = {
+		old: { status: 'working', seq: 9, since: 100 },
+		new: { status: 'working', seq: 1, since: 200 },
+		p: { status: 'idle', seq: 0, since: 0 },
+		kid: { status: 'idle', seq: 0, since: 0 },
+		ci: { status: 'idle', seq: 0, since: 0 }
+	};
+	const rank = (p: { paneId: string }) => ranks[p.paneId];
+	const opts = {
+		herdrLayout: true,
+		order: 'priority' as const,
+		treeKids: 'nested' as const,
+		showShells: true
+	};
+
+	it("nests and sorts the latest change first with Herdr's layout", () => {
+		expect(shape(sidebarFamilies(panes, opts, rank))).toEqual([
+			['new'],
+			['old'],
+			['p', '  kid', '  ci']
+		]);
+	});
+
+	it('without it, lists every agent on its own row in the order from before the layout', () => {
+		expect(shape(sidebarFamilies(panes, { ...opts, herdrLayout: false }, rank))).toEqual([
+			['old'],
+			['new'],
+			['p'],
+			['kid']
+		]);
+	});
+
+	it('still hides started agents without the layout when they are set to hidden', () => {
+		const off = { ...opts, herdrLayout: false, treeKids: 'hidden' as const };
+		expect(shape(sidebarFamilies(panes, off, rank))).toEqual([['old'], ['new'], ['p']]);
+	});
+
+	it('leaves grouped order in tree order either way', () => {
+		const grouped = { ...opts, order: 'grouped' as const };
+		expect(shape(sidebarFamilies(panes, grouped, rank))).toEqual([
+			['old'],
+			['new'],
+			['p', '  kid', '  ci']
+		]);
+		expect(shape(sidebarFamilies(panes, { ...grouped, herdrLayout: false }, rank))).toEqual([
+			['old'],
+			['new'],
+			['p'],
+			['kid']
+		]);
 	});
 });
