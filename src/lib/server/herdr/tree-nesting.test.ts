@@ -123,3 +123,23 @@ it('names a space called after its folder (`D:`, `~`) by its first named tab', a
 		expect((await paneTree())[0].label).toBe(shown);
 	}
 });
+
+it('names a bare clone after its folder, whether kept in `.bare` or named `repo.git`', () => {
+	// The bare repo in `<repo>/.bare` with every checkout a worktree beside it.
+	expect(parseRepo('/home/t/repo/.bare\n/home/t/repo/.bare/worktrees/main')).toEqual({
+		key: '/home/t/repo/.bare',
+		name: 'repo',
+		linked: true
+	});
+	expect(parseRepo('/srv/repo.git\n/srv/repo.git/worktrees/x')).toEqual({
+		key: '/srv/repo.git',
+		name: 'repo',
+		linked: true
+	});
+	// Any other dot folder is the repo's own name, not a reason to name the parent.
+	expect(parseRepo('/home/t/.dotfiles\n/home/t/.dotfiles')).toEqual({
+		key: '/home/t/.dotfiles',
+		name: '.dotfiles',
+		linked: false
+	});
+});

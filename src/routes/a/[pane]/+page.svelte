@@ -2377,12 +2377,15 @@
 			picker?.multi && !submit && text === undefined && index >= 0 && chose?.checked !== undefined
 				? tickKey(paneId, dialog, index)
 				: null;
-		if (tick && !queued) {
-			pendingTicks = withTick(
-				pendingTicks,
-				tick,
-				!shownChecked(pendingTicks, tick, chose?.checked === true)
-			);
+		if (tick) {
+			if (!queued)
+				pendingTicks = withTick(
+					pendingTicks,
+					tick,
+					!shownChecked(pendingTicks, tick, chose?.checked === true)
+				);
+			// A queued tap's guess has waited out the send before it: restart its
+			// lapse now its own send is going out.
 			holds.hold(tick);
 		}
 		if (echo !== null) {
