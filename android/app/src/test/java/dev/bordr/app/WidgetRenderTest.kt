@@ -78,6 +78,16 @@ class WidgetRenderTest {
     fun `agents waiting, three listed`() =
         render("attention-tall", WidgetSizes.THREE, WidgetModel(configured = true, snapshot = busy))
 
+    /** Seven waiting at the tallest size: five rows, "+2 more", and the footer still there under them. */
+    @Test
+    fun `more agents waiting than the tallest size can list`() {
+        val crowd = agents + (1..4).map { number ->
+            agents[0].copy(paneId = "w2:p$number", title = "review pull request ${100 + number}", seq = 60L + number)
+        }
+        val model = WidgetModel(configured = true, snapshot = buildSnapshot(crowd, read = emptyMap(), now = 0))
+        render("attention-large", WidgetSizes.FIVE, model)
+    }
+
     @Test
     fun `agents waiting, two listed`() =
         render("attention-two", WidgetSizes.TWO, WidgetModel(configured = true, snapshot = busy))

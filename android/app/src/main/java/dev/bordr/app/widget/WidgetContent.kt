@@ -113,37 +113,40 @@ private fun Full(view: WidgetView, size: DpSize) {
     // At the shortest size the breakdown gives its line to the agent: the
     // rail's colour already says whether that agent is asking or finished.
     val breakdown = view.rows.isEmpty() || size.height >= WidgetSizes.TWO.height
+    // Glance draws a container's first ten children and silently drops the
+    // rest, which is how the footer once vanished from the taller sizes. So
+    // the headline and breakdown share one child and each agent is exactly
+    // one: five agents, the spring and the footer come to eight.
     Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Mark(view.tone)
-            Spacer(GlanceModifier.width(8.dp))
-            Text(
-                text = view.headline,
-                style = TextStyle(color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                modifier = GlanceModifier.defaultWeight(),
-            )
-            Image(
-                provider = ImageProvider(R.drawable.ic_refresh),
-                contentDescription = "Refresh",
-                colorFilter = ColorFilter.tint(Palette.faint),
-                modifier = GlanceModifier.size(20.dp).clickable(actionRunCallback<RefreshAction>()),
-            )
-        }
-        if (breakdown) {
-            Spacer(GlanceModifier.height(2.dp))
-            Text(
-                text = view.detail,
-                style = TextStyle(color = Palette.muted, fontSize = 12.sp),
-                // An outage's reason is the one detail worth a second line.
-                maxLines = if (view.tone == Tone.OFFLINE && view.rows.isEmpty()) 3 else 1,
-            )
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Mark(view.tone)
+                Spacer(GlanceModifier.width(8.dp))
+                Text(
+                    text = view.headline,
+                    style = TextStyle(color = Palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+                Image(
+                    provider = ImageProvider(R.drawable.ic_refresh),
+                    contentDescription = "Refresh",
+                    colorFilter = ColorFilter.tint(Palette.faint),
+                    modifier = GlanceModifier.size(20.dp).clickable(actionRunCallback<RefreshAction>()),
+                )
+            }
+            if (breakdown) {
+                Spacer(GlanceModifier.height(2.dp))
+                Text(
+                    text = view.detail,
+                    style = TextStyle(color = Palette.muted, fontSize = 12.sp),
+                    // An outage's reason is the one detail worth a second line.
+                    maxLines = if (view.tone == Tone.OFFLINE && view.rows.isEmpty()) 3 else 1,
+                )
+            }
         }
 
-        for (row in view.rows) {
-            Spacer(GlanceModifier.height(8.dp))
-            AgentRow(row)
-        }
+        for (row in view.rows) AgentRow(row)
 
         Spacer(GlanceModifier.defaultWeight())
         val left = listOfNotNull(
@@ -173,8 +176,10 @@ private fun Full(view: WidgetView, size: DpSize) {
 private fun AgentRow(row: WidgetRow) {
     val context = LocalContext.current
     Row(
+        // The gap above is padding, not a spacer, so a row stays a single child of the column.
         modifier = GlanceModifier
             .fillMaxWidth()
+            .padding(top = 8.dp)
             .clickable(actionStartActivity(MainActivity.open(context, row.path))),
         verticalAlignment = Alignment.CenterVertically,
     ) {
