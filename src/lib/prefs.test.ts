@@ -30,7 +30,7 @@ describe('normalisePrefs', () => {
 
 	it('keeps a machine filter, telling this computer apart from every machine', () => {
 		expect(DEFAULTS.machineFilter).toBeNull();
-		expect(normalisePrefs({ machineFilter: 'dellarchy' }).machineFilter).toBe('dellarchy');
+		expect(normalisePrefs({ machineFilter: 'laptop' }).machineFilter).toBe('laptop');
 		expect(normalisePrefs({ machineFilter: '' }).machineFilter).toBe('');
 		expect(normalisePrefs({ machineFilter: 3 }).machineFilter).toBeNull();
 		expect(normalisePrefs({ machineFilter: 'x'.repeat(129) }).machineFilter).toBeNull();

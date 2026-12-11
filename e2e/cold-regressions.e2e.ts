@@ -1446,33 +1446,33 @@ test.describe('machine filter', () => {
 	test('narrows the list to one machine, keeps blocked agents, and says so', async ({ page }) => {
 		const remote = (paneId: string, status: string) => ({
 			...agents[0],
-			paneId: `dellarchy~${paneId}`,
+			paneId: `laptop~${paneId}`,
 			title: `Remote ${paneId}`,
 			status,
-			machine: 'dellarchy'
+			machine: 'laptop'
 		});
 		await fixture(page, {}, [agents[0], remote('b', 'working'), remote('c', 'blocked')]);
 		await page.goto('/');
 		const main = page.locator('main');
 		const row = (pane: string) => main.locator(`a[href="/a/${pane}"]`).first();
-		await expect(row('dellarchy~b')).toBeVisible();
+		await expect(row('laptop~b')).toBeVisible();
 
 		const machines = page.getByRole('group', { name: 'Show one machine' });
 		await expect(machines.getByRole('button')).toHaveText([
 			'All',
 			/This computer\s*1/,
-			/dellarchy\s*2/
+			/laptop\s*2/
 		]);
 
 		await machines.getByRole('button', { name: /This computer/ }).click();
 		await expect(row('a')).toBeVisible();
-		await expect(main.locator('a[href="/a/dellarchy~b"]')).toHaveCount(0);
+		await expect(main.locator('a[href="/a/laptop~b"]')).toHaveCount(0);
 		// A filter never hides a question, whichever machine asks it.
 		await expect(main.getByText('Remote c').first()).toBeVisible();
 		await expect(main.getByText('Filtered to this computer · 1 hidden')).toBeVisible();
 
 		await main.getByRole('button', { name: 'Show all' }).click();
-		await expect(row('dellarchy~b')).toBeVisible();
+		await expect(row('laptop~b')).toBeVisible();
 		await expect(machines.getByRole('button', { name: 'All' })).toHaveAttribute(
 			'aria-pressed',
 			'true'
