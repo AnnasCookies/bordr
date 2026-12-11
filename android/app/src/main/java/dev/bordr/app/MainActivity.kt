@@ -63,7 +63,7 @@ class MainActivity : Activity() {
                 return
             }
         }
-        instance = saved ?: return
+        instance = saved
 
         setContentView(buildLayout())
         registerBack()

@@ -33,6 +33,9 @@ import java.io.File
  * Glance turns the composable into the same RemoteViews a launcher would be
  * handed, Robolectric inflates them with Android's own code, and Roborazzi
  * captures the pixels. The images land in `app/build/outputs/widget/`.
+ *
+ * Look at them after changing the layout: a size whose rows no longer fit
+ * shows up here as a clipped last row, which no assertion below would catch.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -72,12 +75,16 @@ class WidgetRenderTest {
     }
 
     @Test
-    fun `agents waiting, tall`() =
-        render("attention-tall", WidgetSizes.TALL, WidgetModel(configured = true, snapshot = busy))
+    fun `agents waiting, three listed`() =
+        render("attention-tall", WidgetSizes.THREE, WidgetModel(configured = true, snapshot = busy))
 
     @Test
-    fun `agents waiting, medium`() =
-        render("attention-medium", WidgetSizes.MEDIUM, WidgetModel(configured = true, snapshot = busy))
+    fun `agents waiting, two listed`() =
+        render("attention-two", WidgetSizes.TWO, WidgetModel(configured = true, snapshot = busy))
+
+    @Test
+    fun `agents waiting, one listed`() =
+        render("attention-medium", WidgetSizes.ONE, WidgetModel(configured = true, snapshot = busy))
 
     @Test
     fun `agents waiting, one row high`() =
@@ -85,16 +92,20 @@ class WidgetRenderTest {
 
     @Test
     fun `all quiet`() =
-        render("quiet-medium", WidgetSizes.MEDIUM, WidgetModel(configured = true, snapshot = calm))
+        render("quiet-medium", WidgetSizes.ONE, WidgetModel(configured = true, snapshot = calm))
+
+    @Test
+    fun `all quiet, one row high`() =
+        render("quiet-compact", WidgetSizes.COMPACT, WidgetModel(configured = true, snapshot = calm))
 
     @Test
     fun `unreachable, with the last reading kept`() = render(
         "offline-tall",
-        WidgetSizes.TALL,
+        WidgetSizes.THREE,
         WidgetModel(configured = true, snapshot = busy, error = "No answer in 8s. Is Tailscale connected?"),
     )
 
     @Test
     fun `not set up yet`() =
-        render("setup-medium", WidgetSizes.MEDIUM, WidgetModel(configured = false))
+        render("setup-medium", WidgetSizes.ONE, WidgetModel(configured = false))
 }

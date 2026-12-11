@@ -83,11 +83,14 @@ To change the address later, long-press the app icon and choose **Change bordr a
 Long-press the home screen, choose **Widgets**, and add **bordr**. It is one widget that redraws
 itself as you resize it:
 
-| Size          | What it shows                                                               |
-| ------------- | --------------------------------------------------------------------------- |
-| One row high  | The number of agents that need you.                                         |
-| Two rows high | The headline, a breakdown, and the most urgent agent.                       |
-| Taller        | Up to three agents, or five at full height, and which machines they are on. |
+| Height       | What it shows                                                             |
+| ------------ | ------------------------------------------------------------------------- |
+| One row      | The number of agents waiting.                                             |
+| Two rows     | The headline and the one or two most urgent agents.                       |
+| Three, four… | Three agents, then five, with a breakdown and which machines they are on. |
+
+How many launcher rows each of those takes depends on the phone: the widget lists as many agents as
+the height it is given has room for.
 
 An agent needs you when it is blocked on a question, or when it has finished and you have not
 opened it since. Questions come first. Tap a row to open that conversation, tap anywhere else to

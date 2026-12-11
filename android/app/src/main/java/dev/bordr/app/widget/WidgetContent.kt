@@ -71,7 +71,7 @@ fun WidgetContent(view: WidgetView, size: DpSize) {
             .background(ImageProvider(R.drawable.widget_background))
             .clickable(actionStartActivity(MainActivity.open(context, "/"))),
     ) {
-        if (size.height < WidgetSizes.MEDIUM.height) Compact(view) else Full(view)
+        if (size.height < WidgetSizes.ONE.height) Compact(view) else Full(view, size)
     }
 }
 
@@ -79,35 +79,41 @@ fun WidgetContent(view: WidgetView, size: DpSize) {
 @Composable
 private fun Compact(view: WidgetView) {
     Row(
-        modifier = GlanceModifier.fillMaxSize().padding(horizontal = 12.dp),
+        modifier = GlanceModifier.fillMaxSize().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Mark(view.tone)
-        Spacer(GlanceModifier.width(8.dp))
-        if (view.count != null) {
+        Spacer(GlanceModifier.width(6.dp))
+        // Only a live count is a number worth showing large: a zero says less
+        // than "all quiet", and an old count beside "offline" reads as current.
+        if (view.tone == Tone.ATTENTION && view.count != null) {
             Text(
                 text = view.count.toString(),
                 style = TextStyle(color = toneColor(view.tone), fontSize = 20.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(5.dp))
         }
+        // Short enough to fit two cells: the narrowest size has about 60dp for words.
         Text(
             text = when (view.tone) {
-                Tone.ATTENTION -> if (view.count == 1) "needs you" else "need you"
+                Tone.ATTENTION -> "waiting"
                 Tone.QUIET -> "all quiet"
                 Tone.OFFLINE -> "offline"
-                Tone.SETUP -> "set up bordr"
+                Tone.SETUP -> "set up"
             },
-            style = TextStyle(color = Palette.muted, fontSize = 13.sp),
+            style = TextStyle(color = Palette.muted, fontSize = 12.sp),
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun Full(view: WidgetView) {
-    Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
+private fun Full(view: WidgetView, size: DpSize) {
+    // At the shortest size the breakdown gives its line to the agent: the
+    // rail's colour already says whether that agent is asking or finished.
+    val breakdown = view.rows.isEmpty() || size.height >= WidgetSizes.TWO.height
+    Column(modifier = GlanceModifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Mark(view.tone)
             Spacer(GlanceModifier.width(8.dp))
@@ -124,13 +130,15 @@ private fun Full(view: WidgetView) {
                 modifier = GlanceModifier.size(20.dp).clickable(actionRunCallback<RefreshAction>()),
             )
         }
-        Spacer(GlanceModifier.height(2.dp))
-        Text(
-            text = view.detail,
-            style = TextStyle(color = Palette.muted, fontSize = 12.sp),
-            // An outage's reason is the one detail worth a second line.
-            maxLines = if (view.tone == Tone.OFFLINE && view.rows.isEmpty()) 3 else 1,
-        )
+        if (breakdown) {
+            Spacer(GlanceModifier.height(2.dp))
+            Text(
+                text = view.detail,
+                style = TextStyle(color = Palette.muted, fontSize = 12.sp),
+                // An outage's reason is the one detail worth a second line.
+                maxLines = if (view.tone == Tone.OFFLINE && view.rows.isEmpty()) 3 else 1,
+            )
+        }
 
         for (row in view.rows) {
             Spacer(GlanceModifier.height(8.dp))

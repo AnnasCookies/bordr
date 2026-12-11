@@ -35,7 +35,7 @@ object WidgetFeed {
     val model = MutableStateFlow<WidgetModel?>(null)
 }
 
-/** Which machines and sessions need you, at a glance. One widget, four sizes. */
+/** Which machines and sessions need you, at a glance. One widget that redraws as it is resized. */
 class AttentionWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(WidgetSizes.ALL)
 
@@ -55,17 +55,23 @@ object WidgetSizes {
     val COMPACT = DpSize(110.dp, 40.dp)
 
     /** The headline and the most urgent agent. */
-    val MEDIUM = DpSize(220.dp, 110.dp)
-    val TALL = DpSize(220.dp, 180.dp)
-    val LARGE = DpSize(220.dp, 260.dp)
+    val ONE = DpSize(220.dp, 110.dp)
 
-    val ALL = setOf(COMPACT, MEDIUM, TALL, LARGE)
+    // Each height is what its rows add up to: 20 of padding, a 22 headline,
+    // an 18 breakdown, a 15 footer, and 41 for every agent. Measured against
+    // the rendered images, where a size that is too generous clips its last row.
+    val TWO = DpSize(220.dp, 160.dp)
+    val THREE = DpSize(220.dp, 210.dp)
+    val FIVE = DpSize(220.dp, 290.dp)
+
+    val ALL = setOf(COMPACT, ONE, TWO, THREE, FIVE)
 
     /** How many agents a widget this tall can list without clipping the last one. */
     fun rowsFor(size: DpSize): Int = when {
-        size.height >= LARGE.height -> 5
-        size.height >= TALL.height -> 3
-        size.height >= MEDIUM.height -> 1
+        size.height >= FIVE.height -> 5
+        size.height >= THREE.height -> 3
+        size.height >= TWO.height -> 2
+        size.height >= ONE.height -> 1
         else -> 0
     }
 }
