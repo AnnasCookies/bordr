@@ -139,11 +139,19 @@ fun buildSnapshot(agents: List<Agent>, read: Map<String, Long>?, now: Long): Sna
 /** The page that opens an agent's conversation. */
 fun conversationPath(paneId: String): String = "/a/" + encodeSegment(paneId)
 
-/** Percent-encode one path segment, leaving only the characters RFC 3986 calls unreserved. */
+/**
+ * Percent-encode one path segment.
+ *
+ * A pane address is `w3:p1`, or `machine~w3:p1` on another machine (see
+ * `src/lib/server/herdr/address.ts`). Both `:` and `~` are legal in a path
+ * segment and are left alone, so the address opened here is byte for byte the
+ * link the web app writes for the same agent. Anything else outside the
+ * unreserved set is escaped; a slash above all, which would split the segment.
+ */
 fun encodeSegment(segment: String): String = buildString {
     for (byte in segment.toByteArray(Charsets.UTF_8)) {
         val char = byte.toInt().toChar()
-        if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") append(char)
+        if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~:") append(char)
         else append('%').append("%02X".format(byte.toInt() and 0xFF))
     }
 }

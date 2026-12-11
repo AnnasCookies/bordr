@@ -105,6 +105,12 @@ The widget refreshes when you open or leave the app, when you tap its refresh ar
 every 15 minutes in the background. Fifteen minutes is the shortest interval Android gives
 background work, and a phone that is saving battery can stretch it.
 
+## The quick-settings tile
+
+Edit the quick-settings panel and add **bordr**. The tile shows how many agents are waiting and is
+lit when that is not zero; tapping it opens the list. It reads the same stored reading as the
+widget and asks for a fresh one each time the panel opens.
+
 ## Notifications
 
 When an agent becomes blocked the app raises a notification with bordr's icon, the agent's name and
@@ -137,12 +143,12 @@ Turn the app's notifications off on the address screen, or in Android's settings
 
 - The mapping from bordr's agent list to what the widget says, which questions notify, and how an
   address is tidied and kept on its own origin, on a plain JVM.
-- The widget itself, drawn to PNG files in six states and sizes by Robolectric and Roborazzi. The
+- The widget itself, drawn to PNG files in nine states and sizes by Robolectric and Roborazzi. The
   images land in `android/app/build/outputs/widget/`; the three at the top of this page are copies.
 
 This version was built and tested without a phone or an emulator. The APK's manifest, signature and
 widget rendering are checked; the web view, the address screen and real notifications have not yet
-been exercised on a device. Treat it as a first release and
+been exercised on a device, and nor has the quick-settings tile. Treat it as a first release and
 [say what breaks](https://github.com/AnnasCookies/bordr/issues).
 
 ## Where things are
@@ -153,6 +159,7 @@ been exercised on a device. Treat it as a first release and
 | `android/app/src/main/.../data/`           | Reading bordr's answers and turning them into what the widget says. No Android code. |
 | `android/app/src/main/.../widget/`         | The widget, written with Jetpack Glance.                                             |
 | `android/app/src/main/.../notify/`         | Which questions notify, and the notifications themselves.                            |
+| `android/app/src/main/.../tile/`           | The quick-settings tile.                                                             |
 | `android/app/src/main/.../sync/`           | The background refresh.                                                              |
 | `android/app/src/main/.../MainActivity.kt` | The web view around your instance.                                                   |
 | `android/app/src/test/`                    | The tests, including the one that draws the widget.                                  |

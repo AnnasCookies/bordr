@@ -33,7 +33,7 @@ class WidgetViewTest {
         assertEquals("3 agents need you", view.headline)
         assertEquals("2 to answer · 1 finished", view.detail)
         assertEquals(
-            listOf("/a/laptop%2Fw3%3Ap1", "/a/w1%3Ap2", "/a/w1%3Ap5"),
+            listOf("/a/laptop~w3:p1", "/a/w1:p2", "/a/w1:p5"),
             view.rows.map { it.path },
         )
         assertEquals("laptop · codex — Waiting on you", view.rows[0].line)

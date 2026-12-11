@@ -27,7 +27,7 @@ class AttentionTest {
     @Test
     fun `questions come before finished work, newest change first`() {
         val snapshot = buildSnapshot(agents, read = mapOf("w1:p5" to 10L), now = 1_000)
-        assertEquals(listOf("laptop/w3:p1", "w1:p2", "w1:p5"), snapshot.items.map { it.paneId })
+        assertEquals(listOf("laptop~w3:p1", "w1:p2", "w1:p5"), snapshot.items.map { it.paneId })
         assertEquals(listOf(Need.ANSWER, Need.ANSWER, Need.REVIEW), snapshot.items.map { it.need })
         assertEquals(2, snapshot.waiting)
         assertEquals(1, snapshot.finished)
@@ -38,7 +38,7 @@ class AttentionTest {
         val snapshot = buildSnapshot(agents, read = emptyMap(), now = 0)
         val byPane = snapshot.items.associateBy { it.paneId }
         assertEquals("Allow edit to upload.test.ts?", byPane.getValue("w1:p2").line)
-        assertEquals("Waiting on you", byPane.getValue("laptop/w3:p1").line)
+        assertEquals("Waiting on you", byPane.getValue("laptop~w3:p1").line)
     }
 
     @Test
@@ -77,7 +77,7 @@ class AttentionTest {
     fun `where a row runs names the machine only when it is not bordr's own`() {
         val byPane = buildSnapshot(agents, read = emptyMap(), now = 0).items.associateBy { it.paneId }
         assertEquals("claude", byPane.getValue("w1:p2").where)
-        assertEquals("laptop · codex", byPane.getValue("laptop/w3:p1").where)
+        assertEquals("laptop · codex", byPane.getValue("laptop~w3:p1").where)
     }
 
     @Test
@@ -89,8 +89,9 @@ class AttentionTest {
     }
 
     @Test
-    fun `a pane id is escaped into one path segment`() {
-        assertEquals("/a/laptop%2Fw3%3Ap1", conversationPath("laptop/w3:p1"))
+    fun `a pane address opens as the link the web app writes, and anything odd is escaped into one segment`() {
+        assertEquals("/a/laptop~w3:p1", conversationPath("laptop~w3:p1"))
+        assertEquals("/a/up%2Fand%2Fout", conversationPath("up/and/out"))
         assertEquals("/a/w1-p2_x.y~z", conversationPath("w1-p2_x.y~z"))
         assertEquals("/a/caf%C3%A9%20%3F", conversationPath("café ?"))
     }

@@ -37,7 +37,7 @@ class InstanceUrlTest {
     @Test
     fun `the list and a conversation are the only pages an intent can open`() {
         assertEquals("https://box.example.ts.net/", InstanceUrl.resolve("https://box.example.ts.net", "/"))
-        assertEquals("https://box.example.ts.net/a/w1%3Ap2", InstanceUrl.resolve("https://box.example.ts.net", "/a/w1%3Ap2"))
+        assertEquals("https://box.example.ts.net/a/w1:p2", InstanceUrl.resolve("https://box.example.ts.net", "/a/w1:p2"))
         assertEquals("https://box.example.ts.net/bordr/a/w1", InstanceUrl.resolve("https://box.example.ts.net/bordr", "/a/w1"))
     }
 

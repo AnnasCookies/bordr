@@ -46,7 +46,7 @@ object InstanceUrl {
      * nothing that arrives in an intent can pre-fill or trigger anything on
      * the page it lands on.
      */
-    private val OPENABLE = Regex("""^/(a/[A-Za-z0-9%._~-]+)?$""")
+    private val OPENABLE = Regex("""^/(a/[A-Za-z0-9%._~:-]+)?$""")
 
     /**
      * The full address of a page inside the instance.

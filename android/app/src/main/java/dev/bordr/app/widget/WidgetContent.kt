@@ -50,14 +50,14 @@ private object Palette {
     val offline = ColorProvider(Color(0xFFF87171))
 }
 
-private fun toneColor(tone: Tone): ColorProvider = when (tone) {
+private fun toneColour(tone: Tone): ColorProvider = when (tone) {
     Tone.ATTENTION -> Palette.blocked
     Tone.QUIET -> Palette.done
     Tone.OFFLINE -> Palette.offline
     Tone.SETUP -> Palette.muted
 }
 
-private fun needColor(need: Need): ColorProvider = when (need) {
+private fun needColour(need: Need): ColorProvider = when (need) {
     Need.ANSWER -> Palette.blocked
     Need.REVIEW -> Palette.done
 }
@@ -89,7 +89,7 @@ private fun Compact(view: WidgetView) {
         if (view.tone == Tone.ATTENTION && view.count != null) {
             Text(
                 text = view.count.toString(),
-                style = TextStyle(color = toneColor(view.tone), fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                style = TextStyle(color = toneColour(view.tone), fontSize = 20.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
             Spacer(GlanceModifier.width(5.dp))
@@ -183,7 +183,7 @@ private fun AgentRow(row: WidgetRow) {
             .clickable(actionStartActivity(MainActivity.open(context, row.path))),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = GlanceModifier.width(3.dp).height(30.dp).background(needColor(row.need))) {}
+        Box(modifier = GlanceModifier.width(3.dp).height(30.dp).background(needColour(row.need))) {}
         Spacer(GlanceModifier.width(9.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
@@ -206,7 +206,7 @@ private fun Mark(tone: Tone) {
     Image(
         provider = ImageProvider(R.drawable.ic_stat_bordr),
         contentDescription = null,
-        colorFilter = ColorFilter.tint(toneColor(tone)),
+        colorFilter = ColorFilter.tint(toneColour(tone)),
         modifier = GlanceModifier.size(20.dp),
     )
 }

@@ -1,9 +1,12 @@
 package dev.bordr.app
 
 /**
- * The shape `GET /api/agents` really answers with, cut to five agents on two
- * machines. It carries fields the phone ignores (`cwd`, `statusRows`, `compat`)
- * because the real answer does, and the parser must not trip on them.
+ * An answer to `GET /api/agents`, written from `AgentSummary` in
+ * `src/lib/types.ts` and the pane addresses in `src/lib/server/herdr/address.ts`
+ * (`w1:p2` here, `machine~w3:p1` elsewhere): five agents on two machines.
+ * It was not captured from a running bordr. It carries fields the phone
+ * ignores (`cwd`, `statusRows`, `compat`) because the route sends them, and
+ * the parser must not trip on them.
  */
 const val AGENTS_JSON = """
 {
@@ -15,7 +18,7 @@ const val AGENTS_JSON = """
       "picker": { "question": "Allow  edit to\n upload.test.ts?", "options": [{"index": 0, "label": "Yes"}], "multi": false }
     },
     {
-      "paneId": "laptop/w3:p1", "agent": "codex", "title": "dev@laptop:~/site", "status": "blocked",
+      "paneId": "laptop~w3:p1", "agent": "codex", "title": "dev@laptop:~/site", "status": "blocked",
       "cwd": "/home/dev/site", "seq": 57, "machine": "laptop", "readScope": "laptop:main",
       "workspaceId": "w3", "workspaceLabel": "site", "tabId": "t4", "tabLabel": "", "picker": null
     },
@@ -29,7 +32,7 @@ const val AGENTS_JSON = """
       "tabLabel": "", "parentPaneId": "w1:p5"
     },
     {
-      "paneId": "laptop/w3:p2", "agent": "claude", "title": "migrate the schema", "status": "working",
+      "paneId": "laptop~w3:p2", "agent": "claude", "title": "migrate the schema", "status": "working",
       "cwd": "/home/dev/site", "seq": 88, "machine": "laptop", "workspaceId": "w3", "workspaceLabel": "site",
       "tabId": "t4", "tabLabel": ""
     }
