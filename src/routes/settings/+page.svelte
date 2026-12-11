@@ -1614,6 +1614,12 @@
 								Compact is one line an agent, as Herdr draws it. Normal adds a line saying what the
 								agent is doing.
 							</p>
+							<ToggleRow
+								label="Herdr's layout"
+								hint="Lay the agent list out as the Herdr app does: a section for each status, the agents and shells an agent started under it, and the latest change first within a status. Off, it is one list in attention order."
+								checked={prefs.value.herdrLayout}
+								onchange={(v) => prefs.set('herdrLayout', v)}
+							/>
 							<SettingRow
 								label="Agents an agent started"
 								value={prefs.value.treeKids}
@@ -1624,12 +1630,18 @@
 								]}
 								onchange={(v) => prefs.set('treeKids', v)}
 							/>
-							<ToggleRow
-								label="Show shells they started"
-								hint="The plain terminals an agent opened, like a CI watcher, under it. Only when agents are shown under it."
-								checked={prefs.value.showShells}
-								onchange={(v) => prefs.set('showShells', v)}
-							/>
+							{#if prefs.value.herdrLayout}
+								<ToggleRow
+									label="Show shells they started"
+									hint="The plain terminals an agent opened, like a CI watcher, under it. Only when agents are shown under it."
+									checked={prefs.value.showShells}
+									onchange={(v) => prefs.set('showShells', v)}
+								/>
+							{:else}
+								<p class="px-3.5 pb-2 text-[12px] text-muted">
+									Without Herdr's layout, started agents are mixed in unless they are hidden.
+								</p>
+							{/if}
 							<ToggleRow
 								label="Split panes"
 								hint="Draw a tab as the split herdr actually has, with the pane you are in holding its transcript and composer. Desktop widths only."

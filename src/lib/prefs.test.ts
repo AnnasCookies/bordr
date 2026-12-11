@@ -189,6 +189,12 @@ describe('scale settings', () => {
 });
 
 describe('view settings', () => {
+	it("keep Herdr's sidebar layout on unless it was turned off", () => {
+		expect(normalisePrefs(null).herdrLayout).toBe(true);
+		expect(normalisePrefs({ herdrLayout: false }).herdrLayout).toBe(false);
+		expect(normalisePrefs({ herdrLayout: 'no' }).herdrLayout).toBe(true);
+	});
+
 	it('start as they were: both lists, normal rows, agents nested, cards', () => {
 		const p = normalisePrefs(null);
 		expect([p.treeShow, p.treeDetail, p.treeKids, p.showShells, p.homeView]).toEqual([
