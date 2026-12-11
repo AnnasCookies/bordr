@@ -1,0 +1,15 @@
+# Gradle and Android build output
+.gradle/
+build/
+local.properties
+.kotlin/
+# Android Studio
+.idea/
+*.iml
+captures/
+# Built APKs copied out by `bun run apk`
+dist/
+# Signing material never belongs in the repository
+*.jks
+*.keystore
+signing.properties

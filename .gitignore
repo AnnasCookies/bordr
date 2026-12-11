@@ -39,3 +39,11 @@ graphify-out/
 .attic
 # Local planning notes
 tasks/
+# Android app build output (android/README.md). Listed here as well as in
+# android/.gitignore because Prettier and ESLint read only this file.
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/dist/
+/android/local.properties
