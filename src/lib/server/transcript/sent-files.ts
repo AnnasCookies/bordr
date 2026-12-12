@@ -19,7 +19,8 @@ import type { Adapter, Block, Message } from './types';
  * here instead: an absolute path with no `.` or `..` segment, whose REAL file
  * (after symlinks) is a regular, non-hidden file with an image extension. And
  * never for a transcript fetched from another machine, whose paths name
- * files on THAT machine; see `adapterFor`.
+ * files on THAT machine; see `adapterFor`. Those are fetched from that machine
+ * by `withRemoteSentFiles`.
  */
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -148,4 +149,74 @@ export function withSentFiles(adapter: Adapter): Adapter {
 				.reverse();
 		}
 	};
+}
+
+/**
+ * Whether a path a remote transcript names may be asked for at all.
+ *
+ * The same narrowing `fileSrc` applies, on the name alone, since the file is
+ * on the other machine: absolute there (POSIX or `D:\…`, the Windows machines
+ * run Git Bash), no `.` or `..` segment, not hidden, an image's extension. The
+ * far side checks the real file again after following links.
+ */
+export function remoteImagePath(path: string): boolean {
+	// `//host/share` is a network path to Git Bash, as the backslash form is.
+	if (!/^(?:\/(?!\/)|[A-Za-z]:[\\/])/.test(path) || /[\0\n\r]/.test(path)) return false;
+	const segments = path.split(/[\\/]/);
+	if (segments.some((segment) => segment === '.' || segment === '..')) return false;
+	const name = segments[segments.length - 1];
+	if (name.startsWith('.')) return false;
+	return Boolean(IMAGE_TYPES[extname(name).toLowerCase()]);
+}
+
+/** The media type for an image's extension, `png` or `.png`; undefined if not an image. */
+export function imageType(extension: string): string | undefined {
+	return IMAGE_TYPES[`.${extension.replace(/^\./, '')}`.toLowerCase()];
+}
+
+/** The most pictures one remote transcript asks its machine for, newest first. */
+const MAX_REMOTE_PICTURES = 12;
+
+/**
+ * `withSentFiles` for a transcript from another machine: the pictures come
+ * from that machine through `fetchImages`, never from this disk. Async, so it
+ * runs after `parse` rather than inside it. One fetch for all of them, then
+ * the same per-picture cap and newest-first budget as locally.
+ */
+export async function withRemoteSentFiles(
+	messages: Message[],
+	fetchImages: (
+		paths: string[],
+		maxEach: number
+	) => Promise<Map<string, { src: string; bytes: number }>>
+): Promise<Message[]> {
+	const wanted: string[] = [];
+	collect: for (let i = messages.length - 1; i >= 0; i--)
+		for (const block of messages[i].blocks ?? [])
+			for (const path of sentPaths(block)) {
+				// One block can name thousands of paths; stop at the limit, not after it.
+				if (wanted.length >= MAX_REMOTE_PICTURES) break collect;
+				if (remoteImagePath(path) && !wanted.includes(path)) wanted.push(path);
+			}
+	if (!wanted.length) return messages;
+	const fetched = await fetchImages(wanted.slice(0, MAX_REMOTE_PICTURES), MAX_INLINE_BYTES);
+
+	let budget = MAX_TRANSCRIPT_INLINE_BYTES;
+	const out = [...messages];
+	for (let i = out.length - 1; i >= 0; i--) {
+		const message = out[i];
+		if (!message.blocks?.some((b) => sentPaths(b).some((p) => fetched.has(p)))) continue;
+		const blocks: Block[] = [];
+		for (const block of message.blocks) {
+			blocks.push(block);
+			for (const path of sentPaths(block)) {
+				const image = fetched.get(path);
+				if (!image || image.bytes > budget) continue;
+				budget -= image.bytes;
+				blocks.push({ kind: 'image', src: image.src, caption: '' });
+			}
+		}
+		out[i] = { ...message, blocks };
+	}
+	return out;
 }

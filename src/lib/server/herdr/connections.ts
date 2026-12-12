@@ -7,6 +7,7 @@ import { HerdrClient } from './client';
 import { CoreClient } from './core';
 import { coreCall } from './core-wire';
 import { listMachines, refreshCoreMachines, type Machine } from './machines';
+import { imageType } from '../transcript/sent-files';
 
 /**
  * A herdr server on another host, reached through its own unix socket.
@@ -632,4 +633,147 @@ export async function remoteTranscriptTail(
 	// user's shell, which expands a double-quoted "$ID" itself — leaving the
 	// glob looking for `*/.jsonl` and matching nothing.
 	return runOn(machine, `bash -lc ${shellQuote(script)}`, bytes + 65536);
+}
+/** How long a fetched picture is trusted before its file is looked at again. */
+const IMAGE_CHECK_MS = 30_000;
+/** How long a picture that could not be read waits before it is tried again. */
+const IMAGE_RETRY_MS = 60_000;
+/** Bytes of fetched pictures kept, oldest dropped first. */
+const IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
+
+/** What one picture on another machine came to: `src` null when it could not be shown. */
+type CachedImage = { at: number; sig: string; src: string | null; bytes: number };
+const imageCache = new Map<string, CachedImage>();
+let imageCacheBytes = 0;
+
+/** Clears the picture cache; for tests. */
+export function resetRemoteImageCache(): void {
+	imageCache.clear();
+	imageCacheBytes = 0;
+}
+
+function remember(key: string, entry: CachedImage): void {
+	const old = imageCache.get(key);
+	if (old) {
+		imageCache.delete(key);
+		imageCacheBytes -= old.bytes;
+	}
+	imageCache.set(key, entry);
+	imageCacheBytes += entry.bytes;
+	for (const [k, v] of imageCache) {
+		if (imageCacheBytes <= IMAGE_CACHE_BYTES || k === key) break;
+		imageCache.delete(k);
+		imageCacheBytes -= v.bytes;
+	}
+}
+
+/**
+ * Every line the far side means for bordr starts with this, so whatever a
+ * login profile prints is ignored rather than read as a picture.
+ */
+const MARK = '@@bordr';
+
+/**
+ * The far side: for each `path sig` pair, resolve links, check the REAL file
+ * (named `*.ext`, not hidden, a regular file, within `$MAX`), and print one
+ * marked line: `-` when it cannot be shown, `= sig` when it is unchanged since
+ * `sig`, or `+ sig ext base64` with its bytes. `cygpath` turns a Windows
+ * `D:\…` into Git Bash's `/d/…`; elsewhere the path is used as it is.
+ *
+ * shortcut: GNU `realpath -e`, `stat -c` and `base64 -w0`, so Linux and Git
+ * Bash only; a macOS machine gets no pictures. Upgrade with a BSD branch if one
+ * joins the fleet.
+ */
+const IMAGE_SCRIPT = [
+	'MAX=$1; shift',
+	'while [ $# -gt 1 ]; do',
+	'P=$1; K=$2; shift 2',
+	'command -v cygpath >/dev/null 2>&1 && P=$(cygpath -u -- "$P")',
+	`R=$(realpath -e -- "$P" 2>/dev/null) || { echo "${MARK} -"; continue; }`,
+	'N=${R##*/}',
+	'E=$(printf %s "${N##*.}" | tr A-Z a-z)',
+	// An image name only, so a link `x.png` to any other file never leaves its machine.
+	`case "$N.$E" in .*) echo "${MARK} -"; continue;; *.*.png|*.*.jpg|*.*.jpeg|*.*.gif|*.*.webp|*.*.svg) ;; *) echo "${MARK} -"; continue;; esac`,
+	`[ -f "$R" ] || { echo "${MARK} -"; continue; }`,
+	'S=$(stat -c %s:%Y -- "$R")',
+	`[ "\${S%%:*}" -le "$MAX" ] || { echo "${MARK} -"; continue; }`,
+	// Read the file that was checked: opened once, and where /proc can say
+	// what was opened, that must still be the checked path, not a link swapped in.
+	`exec 3<"$R" || { echo "${MARK} -"; continue; }`,
+	'T=$(realpath -e /proc/self/fd/3 2>/dev/null) || T=$R',
+	`[ "$T" = "$R" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
+	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"; else echo "${MARK} + $S \${N##*.} $(base64 -w0 <&3)"; fi`,
+	'exec 3<&-',
+	'done'
+].join('\n');
+
+/**
+ * Pictures an agent sent on another machine, as `data:` URLs by path; a path
+ * missing from the map could not be shown.
+ *
+ * Read over the same connection as the transcript, in ONE ssh call for every
+ * path that needs looking at: the page polls every few seconds and a pane can
+ * hold a dozen pictures. Each file's size and modified time come back with
+ * it, so an unchanged file is not sent again, and one written over under the
+ * same name (a screenshot tool's fixed name) is. A fetched picture is trusted
+ * for 30 s, a failure for a minute.
+ */
+export async function remoteImages(
+	machine: Machine,
+	paths: string[],
+	maxEach: number
+): Promise<Map<string, { src: string; bytes: number }>> {
+	const now = Date.now();
+	const keyOf = (path: string) => `${connectionKey(machine)}\0${path}`;
+	const stale = paths.filter((path) => {
+		const hit = imageCache.get(keyOf(path));
+		return !hit || now - hit.at > (hit.src ? IMAGE_CHECK_MS : IMAGE_RETRY_MS);
+	});
+	const max = Math.floor(maxEach);
+	if (stale.length) {
+		const args = [String(max), ...stale.flatMap((p) => [p, imageCache.get(keyOf(p))?.sig || '-'])];
+		const out = await runOn(
+			machine,
+			`bash -lc ${shellQuote(IMAGE_SCRIPT)} bordr ${args.map(shellQuote).join(' ')}`,
+			stale.length * (Math.ceil((max * 4) / 3) + 256) + 4096
+		);
+		const lines = (out ?? '')
+			.split('\n')
+			.filter((line) => line.startsWith(`${MARK} `))
+			.map((line) => line.slice(MARK.length + 1));
+		// No answer at all (a dropped connection): keep what was known.
+		if (out !== null && lines.length === stale.length) {
+			stale.forEach((path, i) => {
+				const [kind, sig = '', ext = '', data = ''] = lines[i].trim().split(' ');
+				const key = keyOf(path);
+				const old = imageCache.get(key);
+				if (kind === '=' && old?.src) return remember(key, { ...old, at: now });
+				// The real file's extension decides, as locally: a link named
+				// `x.png` to anything else is refused.
+				const media = kind === '+' ? imageType(ext) : undefined;
+				// The bytes that came must be the bytes that were sized: a file still
+				// being written, or a reply cut short, is not a picture yet.
+				const size = Number(sig.split(':')[0]);
+				const got = /^[A-Za-z0-9+/]+=*$/.test(data)
+					? Math.floor((data.length * 3) / 4) - (data.match(/=*$/)?.[0].length ?? 0)
+					: -1;
+				const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
+				const bytes = src ? size : 0;
+				remember(key, { at: now, sig: src ? sig : '-', src, bytes });
+			});
+		} else {
+			// No usable answer: wait out the retry time, or every poll would ask
+			// for every picture again and hold the transcript while it does.
+			for (const path of stale) {
+				const key = keyOf(path);
+				remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), at: now });
+			}
+		}
+	}
+	const found = new Map<string, { src: string; bytes: number }>();
+	for (const path of paths) {
+		const hit = imageCache.get(keyOf(path));
+		if (hit?.src && hit.bytes <= max) found.set(path, { src: hit.src, bytes: hit.bytes });
+	}
+	return found;
 }

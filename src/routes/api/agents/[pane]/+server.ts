@@ -17,7 +17,12 @@ import { agentCwd } from '#lib/server/transcript/cwd.js';
 import { parsePane } from '#lib/server/herdr/address.js';
 import { branchesFor } from '#lib/server/herdr/branches.js';
 import { pullFor } from '#lib/server/herdr/pulls.js';
-import { ensureConnection, remoteTranscriptTail } from '#lib/server/herdr/connections.js';
+import {
+	ensureConnection,
+	remoteImages,
+	remoteTranscriptTail
+} from '#lib/server/herdr/connections.js';
+import { withRemoteSentFiles } from '#lib/server/transcript/sent-files.js';
 import { backfillBlocks } from '#lib/server/transcript/types.js';
 import {
 	DEFAULT_TAIL_BYTES,
@@ -214,6 +219,12 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 						degraded = 'stale-session';
 					} else {
 						messages = adapter.parse(remote);
+						// Pictures the agent sent are on that machine too, so they
+						// are fetched from it; adapterFor never reads this disk for them.
+						if (connection)
+							messages = await withRemoteSentFiles(messages, (paths, max) =>
+								remoteImages(connection.machine, paths, max)
+							);
 						queue = parseQueue(remote);
 						model = parseModel(remote);
 						workingDir = agentCwd(remote);

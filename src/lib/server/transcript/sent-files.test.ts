@@ -135,3 +135,73 @@ describe('withSentFiles budget', () => {
 		expect(shown).toEqual([false, true, true, true, true]);
 	});
 });
+
+describe('remote sent files', () => {
+	it('asks only for absolute, unhidden image paths, Windows or POSIX', async () => {
+		const { remoteImagePath } = await import('./sent-files');
+		for (const ok of ['D:\\work\\shots\\a.png', 'C:/Users/u/b.JPG', '/home/u/shot.webp'])
+			expect(remoteImagePath(ok), ok).toBe(true);
+		for (const no of [
+			'shots\\a.png',
+			'D:\\work\\..\\secret.png',
+			'/home/u/./a.png',
+			'/home/u/.hidden.png',
+			'D:\\work\\notes.csv',
+			'/home/u/a.png\nrm -rf',
+			'\\\\server\\share\\a.png',
+			'//server/share/a.png'
+		])
+			expect(remoteImagePath(no), no).toBe(false);
+	});
+
+	it('adds each picture after its tool row, from one fetch and never from this disk', async () => {
+		const { withRemoteSentFiles } = await import('./sent-files');
+		const local = png();
+		const asked: string[][] = [];
+		const messages: Message[] = [
+			{
+				role: 'assistant',
+				text: '',
+				tools: [],
+				blocks: [toolBlock('SendUserFile', ['D:\\work\\a.png', 'D:\\work\\data.csv', local])]
+			}
+		];
+		const [message] = await withRemoteSentFiles(messages, async (paths) => {
+			asked.push(paths);
+			return new Map([['D:\\work\\a.png', { src: 'data:image/png;base64,AAAA', bytes: 3 }]]);
+		});
+		expect(asked).toEqual([['D:\\work\\a.png', local]]);
+		expect(message.blocks?.map((b) => b.kind)).toEqual(['tool', 'image']);
+	});
+
+	it('spends the byte budget on the newest pictures first', async () => {
+		const { withRemoteSentFiles } = await import('./sent-files');
+		const messages: Message[] = Array.from({ length: 6 }, (_, i) => ({
+			role: 'assistant' as const,
+			text: '',
+			tools: [],
+			blocks: [toolBlock('SendUserFile', [`/shots/${i}.png`])]
+		}));
+		const out = await withRemoteSentFiles(
+			messages,
+			async (paths) =>
+				new Map(paths.map((p) => [p, { src: 'data:image/png;base64,AAAA', bytes: 1_500_000 }]))
+		);
+		const shown = out.map((m) => m.blocks?.some((b) => b.kind === 'image'));
+		// 8 MB of budget, 1.5 MB each: the newest five fit, the oldest does not.
+		expect(shown).toEqual([false, true, true, true, true, true]);
+	});
+
+	it('asks for nothing when no picture was sent', async () => {
+		const { withRemoteSentFiles } = await import('./sent-files');
+		const messages: Message[] = [{ role: 'assistant', text: 'hi', tools: [], blocks: [] }];
+		let asked = false;
+		expect(
+			await withRemoteSentFiles(messages, async () => {
+				asked = true;
+				return new Map();
+			})
+		).toBe(messages);
+		expect(asked).toBe(false);
+	});
+});
