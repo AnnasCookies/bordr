@@ -5,6 +5,7 @@ import { toResult } from './claude';
 import { fromBlocks, type Adapter, type Block, type Message } from './types';
 
 interface ContentBlock {
+	image_url?: string;
 	type?: string;
 	text?: string;
 }
@@ -71,6 +72,31 @@ function askFrom(payload: Payload): Message['ask'] | null {
 		return null;
 	}
 }
+
+// The async tool can acknowledge a question before the user answers it.
+function hasAnswers(output: unknown): boolean {
+	try {
+		const value = typeof output === 'string' ? JSON.parse(output) : output;
+		const answers = value?.answers;
+		return (
+			!!answers &&
+			typeof answers === 'object' &&
+			Object.values(answers).some(
+				(entry) =>
+					entry &&
+					typeof entry === 'object' &&
+					'answers' in entry &&
+					Array.isArray(entry.answers) &&
+					entry.answers.some((a) => typeof a === 'string' && a.trim())
+			)
+		);
+	} catch {
+		return false;
+	}
+}
+
+const INLINE_IMAGE = /^data:image\/(?:png|jpeg|webp|gif|avif|bmp);base64,[a-z0-9+/]+={0,2}$/i;
+const MAX_IMAGE_CHARS = 6_000_000;
 
 function toolInput(payload: Payload): Record<string, unknown> | null {
 	if (Array.isArray(payload.action?.command)) return { command: payload.action.command.join(' ') };
@@ -170,6 +196,8 @@ export const codexAdapter: Adapter = {
 	parse(jsonl: string): Message[] {
 		const messages: Message[] = [];
 		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
+		const questions = new Map<string, Message>();
+		let imageBudget = MAX_IMAGE_CHARS;
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -195,8 +223,26 @@ export const codexAdapter: Adapter = {
 					.filter((b) => b?.type && TEXT_TYPES.has(b.type) && typeof b.text === 'string')
 					.map((b) => b.text as string)
 					.join('\n\n');
-				if (!text.trim()) continue;
-				if (role === 'user' && isInjectedContext(text)) continue;
+				if (role === 'user' && payload.content.some((b) => b?.type === 'input_image')) {
+					const blocks: Block[] = [];
+					for (const part of payload.content) {
+						if (part?.type === 'input_image') {
+							const src = part.image_url;
+							if (typeof src === 'string' && src.length <= imageBudget && INLINE_IMAGE.test(src)) {
+								blocks.push({ kind: 'image', src, caption: '' });
+								imageBudget -= src.length;
+							} else {
+								blocks.push({ kind: 'text', text: '[Image unavailable]' });
+							}
+						} else if (part?.type && TEXT_TYPES.has(part.type) && typeof part.text === 'string') {
+							if (!/^<\/?image>$/i.test(part.text.trim()))
+								blocks.push({ kind: 'text', text: part.text });
+						}
+					}
+					messages.push(fromBlocks(role, blocks, undefined, at));
+					continue;
+				}
+				if (!text.trim() || (role === 'user' && isInjectedContext(text))) continue;
 				messages.push(
 					role === 'assistant'
 						? fromBlocks(role, [{ kind: 'text', text }], undefined, at)
@@ -208,6 +254,11 @@ export const codexAdapter: Adapter = {
 			if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
 				const id = payload.call_id;
 				if (!id) continue;
+				const question = questions.get(id);
+				if (question && hasAnswers(payload.output)) {
+					delete question.ask;
+					questions.delete(id);
+				}
 				const tool = pending.get(id);
 				if (!tool) continue; // The call may be outside the tail we read.
 				const result = toResult({ content: payload.output });
@@ -243,7 +294,9 @@ export const codexAdapter: Adapter = {
 			if (payload.call_id) pending.set(payload.call_id, tool);
 			const last = messages.at(-1);
 			if (ask || last?.role !== 'assistant' || !last.blocks || last.ask) {
-				messages.push(fromBlocks('assistant', [tool], ask ?? undefined, at));
+				const message = fromBlocks('assistant', [tool], ask ?? undefined, at);
+				if (ask && payload.call_id) questions.set(payload.call_id, message);
+				messages.push(message);
 			} else {
 				last.blocks.push(tool);
 				last.tools.push({ name, summary });

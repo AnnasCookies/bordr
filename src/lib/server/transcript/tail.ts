@@ -19,10 +19,9 @@ export const MAX_TAIL_BYTES = 64 * 1_048_576;
  */
 const MAX_CACHE_BYTES = 96 * 1_048_576;
 
-interface Cached {
+interface Cached extends TranscriptTail {
 	mtimeMs: number;
 	size: number;
-	text: string;
 }
 const cache = new Map<string, Cached>();
 let cachedBytes = 0;
@@ -79,7 +78,7 @@ export async function readTranscriptTail(
 	const key = `${path}:${requested}`;
 	const hit = cache.get(key);
 	if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
-		return { text: hit.text, partial: info.size > requested };
+		return { text: hit.text, partial: hit.partial };
 	}
 
 	const handle = await open(path, 'r');
@@ -112,7 +111,7 @@ export async function readTranscriptTail(
 				window = Math.min(window * 2, MAX_TAIL_BYTES);
 				continue;
 			}
-			remember(key, { mtimeMs: info.mtimeMs, size: info.size, text });
+			remember(key, { mtimeMs: info.mtimeMs, size: info.size, text, partial });
 			return { text, partial };
 		}
 	} finally {

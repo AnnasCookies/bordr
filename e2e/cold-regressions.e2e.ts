@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { codexAdapter } from '../src/lib/server/transcript/codex';
 import { pickerIdentity } from '../src/lib/picker-shortcut';
 
 test.beforeEach(({ page }) => {
@@ -98,6 +99,7 @@ async function fixture(
 		}>,
 		extraBlocks: [] as unknown[],
 		userMessages: [] as string[],
+		rollout: '',
 		trees: 0,
 		selected: 1,
 		options: [
@@ -252,6 +254,7 @@ async function fixture(
 					pull: null,
 					model: 'fixture-model',
 					messages: [
+						...codexAdapter.parse(state.rollout),
 						...state.userMessages.map((text) => ({
 							role: 'user',
 							text,
@@ -1886,4 +1889,33 @@ test('a Codex command shows its own text and its output on a narrow phone', asyn
 	await tool.locator('summary').click({ timeout: 4000 });
 	await expect(tool.locator('.body')).toContainText('working tree clean');
 	await expect(tool.locator('.body')).toContainText('git status');
+});
+
+test('an image-only Codex prompt renders and expands on a phone', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 720 });
+	const state = await fixture(page, { compactImages: true });
+	state.picker = false;
+	state.rollout = JSON.stringify({
+		type: 'response_item',
+		payload: {
+			type: 'message',
+			role: 'user',
+			content: [
+				{
+					type: 'input_image',
+					image_url:
+						'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+				}
+			]
+		}
+	});
+	await openPane(page);
+	const photo = page.getByRole('img', { name: 'photo', exact: true });
+	await expect(photo).toBeVisible();
+	await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+	await photo.click();
+	await expect(page.locator('button.frame').filter({ has: photo })).toHaveAttribute(
+		'aria-expanded',
+		'true'
+	);
 });

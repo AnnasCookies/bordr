@@ -30,7 +30,7 @@ vi.mock('#lib/server/herdr/connections.js', () => ({
 		_session: string,
 		_bytes: number,
 		head = false
-	) => (head ? fixture.head : fixture.tail)
+	) => (head ? fixture.head : fixture.tail.slice(-_bytes))
 }));
 import { GET } from '../../routes/api/agents/[pane]/+server';
 import { toSummary } from '#lib/server/herdr/index.js';
@@ -40,10 +40,10 @@ const dirs: string[] = [];
 afterEach(async () => {
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
-async function read(pane = 'fixture'): Promise<AgentDetail> {
+async function read(pane = 'fixture', bytes = 1024): Promise<AgentDetail> {
 	const response = await GET({
 		params: { pane },
-		url: new URL('http://localhost/api/agents/fixture?bytes=1024')
+		url: new URL('http://localhost/api/agents/fixture?bytes=' + bytes)
 	} as Parameters<typeof GET>[0]);
 	return response.json();
 }
@@ -143,4 +143,41 @@ it('preserves approval subject identity in Home summary projection', async () =>
 	].join('\n');
 	const [summary] = await enrichAgents([toSummary(fixture.raw)]);
 	expect(summary.picker?.context).toContain('echo synthetic-subject');
+});
+
+it('recovers the earlier Codex prompt across a busy tool run locally and remotely', async () => {
+	const prompt = (text: string) =>
+		JSON.stringify({
+			type: 'response_item',
+			payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
+		}) + '\n';
+	const noise = (
+		JSON.stringify({ type: 'event_msg', payload: { pad: 'x'.repeat(12000) } }) + '\n'
+	).repeat(100);
+	const transcript = prompt('first') + noise + prompt('second') + prompt('third');
+	await local('codex', transcript);
+	fixture.tail = transcript;
+	for (const pane of ['fixture', 'remote~fixture']) {
+		fixture.raw.pane_id = pane;
+		const detail = await read(pane, 1048576);
+		expect(detail.messages.map((m) => m.text)).toEqual(['first', 'second', 'third']);
+		expect(detail.hasMore).toBe(false);
+	}
+});
+
+it('keeps the default Codex window when three recent prompts already fit', async () => {
+	const prompt =
+		JSON.stringify({
+			type: 'response_item',
+			payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'recent' }] }
+		}) + '\n';
+	await local(
+		'codex',
+		prompt +
+			('{"type":"event_msg","pad":"' + 'x'.repeat(12000) + '"}\n').repeat(100) +
+			prompt.repeat(3)
+	);
+	const detail = await read('fixture', 1048576);
+	expect(detail.messages).toHaveLength(3);
+	expect(detail.hasMore).toBe(true);
 });

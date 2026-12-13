@@ -12,7 +12,7 @@ import {
 	tabLabels,
 	workspaceLabels
 } from '#lib/server/herdr/index.js';
-import { adapterFor } from '#lib/server/transcript/index.js';
+import { adapterFor, type Adapter } from '#lib/server/transcript/index.js';
 import { agentCwd } from '#lib/server/transcript/cwd.js';
 import { parsePane } from '#lib/server/herdr/address.js';
 import { branchesFor } from '#lib/server/herdr/branches.js';
@@ -96,6 +96,29 @@ function explain(degraded: Degraded, harness: string, reason?: string): string |
 		default:
 			return degraded satisfies never;
 	}
+}
+
+// Tool output can fill a whole Codex window with just the last reply.
+// Try once more below the first manual history step (4 MiB).
+async function conversationWindow(
+	adapter: Adapter,
+	agent: string,
+	bytes: number,
+	read: (size: number) => Promise<{ text: string; partial: boolean } | null>
+) {
+	const first = await read(bytes);
+	if (!first) return null;
+	const messages = adapter.parse(first.text);
+	if (
+		agent === 'codex' &&
+		bytes === DEFAULT_TAIL_BYTES &&
+		first.partial &&
+		messages.filter((m) => m.role === 'user').length < 3
+	) {
+		const wider = await read(3 * DEFAULT_TAIL_BYTES).catch(() => null);
+		if (wider) return { ...wider, messages: adapter.parse(wider.text) };
+	}
+	return { ...first, messages };
 }
 
 export const GET: RequestHandler = async ({ params, url, request }) => {
@@ -201,19 +224,28 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		// rather than looked for on this disk.
 		const { machineId } = parsePane(params.pane);
 		if (machineId) {
-			const connection = await ensureConnection(machineId);
-			const remote = connection
-				? await remoteTranscriptTail(connection.machine, summary.agent, sessionId, windowBytes)
-				: null;
-			if (remote === null) {
-				degraded = 'no-session';
-				reason = `The transcript for this pane lives on ${connection?.machine.label ?? machineId}; bordr could not read it over ssh. Its screen is shown instead.`;
-			} else {
-				try {
+			try {
+				const connection = await ensureConnection(machineId);
+				const tail = connection
+					? await conversationWindow(adapter, summary.agent, windowBytes, async (size) => {
+							const text = await remoteTranscriptTail(
+								connection.machine,
+								summary.agent,
+								sessionId,
+								size
+							);
+							return text === null ? null : { text, partial: Buffer.byteLength(text) >= size };
+						})
+					: null;
+				if (!tail) {
+					degraded = 'no-session';
+					reason = `The transcript for this pane lives on ${connection?.machine.label ?? machineId}; bordr could not read it over ssh. Its screen is shown instead.`;
+				} else {
+					const remote = tail.text;
 					if (summary.agent === 'omp' && piSessionEnded(remote)) {
 						degraded = 'stale-session';
 					} else {
-						messages = adapter.parse(remote);
+						messages = tail.messages;
 						queue = parseQueue(remote);
 						model = parseModel(remote);
 						workingDir = agentCwd(remote);
@@ -228,14 +260,14 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 								)) ?? '',
 								Infinity
 							);
-						// In bytes, as the window is: a character count falls short on any non-ASCII text.
-						hasMore = Buffer.byteLength(remote) >= windowBytes;
-						if (messages.length === 0) degraded = 'empty';
+						hasMore = tail.partial;
+						if (messages.length === 0 && !(summary.agent === 'codex' && tail.partial))
+							degraded = 'empty';
 					}
-				} catch (e) {
-					degraded = 'unreadable';
-					reason = e instanceof Error ? e.message : String(e);
 				}
+			} catch (e) {
+				degraded = 'unreadable';
+				reason = e instanceof Error ? e.message : String(e);
 			}
 		} else {
 			const path = await resolveLocalTranscript(adapter, summary.paneId, summary.agent, sessionId);
@@ -246,7 +278,10 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 				reason = `herdr reported a session for this pane but its transcript file was not found. Run \`herdr integration install ${summary.agent}\` and restart the agent; showing the terminal instead.`;
 			} else {
 				try {
-					const tail = await readTranscriptTail(path, windowBytes);
+					const tail = await conversationWindow(adapter, summary.agent, windowBytes, (size) =>
+						readTranscriptTail(path, size)
+					);
+					if (!tail) throw new Error('Transcript unavailable');
 					// The sub-agents live beside this file, so its path is what finds
 					// them. Local branch only: a remote pane's transcript is on that
 					// machine and its children are with it.
@@ -258,7 +293,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 					if (summary.agent === 'omp' && piSessionEnded(tail.text)) {
 						degraded = 'stale-session';
 					} else {
-						messages = adapter.parse(tail.text);
+						messages = tail.messages;
 						queue = parseQueue(tail.text);
 						model = await latestModel(path);
 						workingDir = agentCwd(tail.text);

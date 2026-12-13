@@ -241,3 +241,52 @@ describe('Codex work in the conversation', () => {
 		expect(parse({ type: 'function_call_output', call_id: 'missing', output: 'old' })).toEqual([]);
 	});
 });
+
+describe('Codex images and answers', () => {
+	const parse = (...items: unknown[]) =>
+		codexAdapter.parse(
+			items.map((payload) => JSON.stringify({ type: 'response_item', payload })).join('\n')
+		);
+	const image = (image_url: string) => ({ type: 'input_image', image_url });
+	const user = (...content: unknown[]) => ({ type: 'message', role: 'user', content });
+	const src = 'data:image/png;base64,AA==';
+	it('shows an image on its own and keeps mixed blocks in order', () => {
+		const [only, mixed, wrapped] = parse(
+			user(image(src)),
+			user(image(src), { type: 'input_text', text: 'caption' }),
+			user({ type: 'input_text', text: '<image>' }, image(src), {
+				type: 'input_text',
+				text: '</image>'
+			})
+		);
+		expect(wrapped?.blocks).toEqual(only?.blocks);
+		expect(only?.blocks).toMatchObject([{ kind: 'image', src }]);
+		expect(mixed.blocks).toMatchObject([
+			{ kind: 'image', src },
+			{ kind: 'text', text: 'caption' }
+		]);
+	});
+	it('shows a placeholder for unavailable images without loading external URLs', () => {
+		const [m] = parse(user(image('https://example.org/picture.png')));
+		expect(m?.text).toContain('Image unavailable');
+		expect(JSON.stringify(m)).not.toContain('example.org');
+	});
+	it('clears only the question with a matching answer, not an async acknowledgement', async () => {
+		const { pendingAsk } = await import('../picker');
+		const ask = {
+			type: 'function_call',
+			name: 'request_user_input_async',
+			call_id: 'id',
+			arguments: JSON.stringify({ questions: [{ title: 'Which?', options: ['Red', 'Green'] }] })
+		};
+		const result = (call_id: string, output: string) => ({
+			type: 'function_call_output',
+			call_id,
+			output
+		});
+		const answers = JSON.stringify({ answers: { q: { answers: ['Red'] } } });
+		expect(pendingAsk(parse(ask, result('id', 'queued')))).not.toBeNull();
+		expect(pendingAsk(parse(ask, result('other', answers)))).not.toBeNull();
+		expect(pendingAsk(parse(ask, result('id', answers)))).toBeNull();
+	});
+});
