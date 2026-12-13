@@ -2045,7 +2045,7 @@
 							</p>
 							<ToggleRow
 								label="Group tool calls"
-								hint="A run of turns that only ran tools folds into one row you can open. A single call is left alone."
+								hint="Two or more consecutive tool calls fold into one row. Tap it to see each call."
 								checked={prefs.value.groupTools}
 								onchange={(v) => prefs.set('groupTools', v)}
 							/>

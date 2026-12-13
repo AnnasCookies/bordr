@@ -98,6 +98,7 @@ async function fixture(
 			label: string;
 		}>,
 		extraBlocks: [] as unknown[],
+		followingBlocks: [] as unknown[],
 		userMessages: [] as string[],
 		rollout: '',
 		trees: 0,
@@ -278,7 +279,10 @@ async function fixture(
 									diffs: []
 								}
 							]
-						}
+						},
+						...(state.followingBlocks.length
+							? [{ role: 'assistant', text: '', tools: [], blocks: state.followingBlocks }]
+							: [])
 					],
 					subagents: state.children,
 					queue: [],
@@ -1018,6 +1022,8 @@ test('duplicate todo prose renders and numbered long diffs keep gutters aligned'
 	const plan = page.locator('summary').filter({ hasText: 'plan' }).first();
 	await plan.click();
 	await expect(page.getByText('Repeated task', { exact: true })).toHaveCount(4);
+	// The plan and the edit are consecutive calls, so they sit in one fold.
+	await page.locator('.transcript-rows details.group > summary').click();
 	const edit = page.locator('summary').filter({ hasText: 'fixture.ts' }).first();
 	await edit.click();
 	const numbered = page.locator('.numbered').first();
@@ -1843,6 +1849,7 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 	];
 	await openPane(page);
 	const rows = page.locator('.transcript-rows');
+	await rows.locator('details.group > summary').click();
 	const command = rows.locator('details.tool').filter({ hasText: 'long command' });
 	await command.locator('summary').click();
 	// How far the end of the code stops short of the button, scrolled all the way.
@@ -1885,6 +1892,7 @@ test('a Codex command shows its own text and its output on a narrow phone', asyn
 		}
 	];
 	await openPane(page);
+	await page.locator('.transcript-rows details.group > summary').click();
 	const tool = page.locator('details.tool').filter({ hasText: 'git status' }).first();
 	await tool.locator('summary').click({ timeout: 4000 });
 	await expect(tool.locator('.body')).toContainText('working tree clean');
@@ -1918,4 +1926,63 @@ test('an image-only Codex prompt renders and expands on a phone', async ({ page 
 		'aria-expanded',
 		'true'
 	);
+});
+
+for (const bubbles of [true, false]) {
+	test(`consecutive tools fold inside a reply and across turns, bubbles ${bubbles}`, async ({
+		page
+	}) => {
+		const state = await fixture(page, {
+			showWork: true,
+			groupTools: true,
+			bubbles,
+			showThinking: false
+		});
+		state.picker = false;
+		const tool = (name: string) => ({
+			kind: 'tool',
+			name,
+			summary: name,
+			input: { command: name },
+			result: null,
+			diffs: []
+		});
+		state.extraBlocks = [
+			tool('Read'),
+			tool('Read'),
+			{ kind: 'text', text: 'Middle reply' },
+			tool('Single'),
+			{ kind: 'text', text: 'Last reply' },
+			tool('Edit'),
+			{ kind: 'thinking', text: 'hidden' }
+		];
+		state.followingBlocks = [tool('Next')];
+		await openPane(page);
+		const rows = page.locator('.transcript-rows');
+		const groups = rows.locator('details.group');
+		await expect(groups).toHaveCount(2, { timeout: 2500 });
+		await expect(groups.first().locator(':scope > summary')).toHaveText(/2\s+Read/);
+		await expect(groups.last().locator('details.tool')).toHaveCount(3);
+		await expect(rows.getByText('Middle reply', { exact: true })).toBeVisible();
+		await expect(rows.locator('details.tool').filter({ hasText: 'Single' })).toBeVisible();
+		await groups.first().locator(':scope > summary').click();
+		await expect(groups.first().locator('details.tool')).toHaveCount(2);
+	});
+}
+
+test('turning off grouping leaves adjacent Codex calls individually visible', async ({ page }) => {
+	const state = await fixture(page, { showWork: true, groupTools: false });
+	state.picker = false;
+	state.rollout = ['one', 'two']
+		.map((cmd) =>
+			JSON.stringify({
+				type: 'response_item',
+				payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd }) }
+			})
+		)
+		.join('\n');
+	await openPane(page);
+	const rows = page.locator('.transcript-rows');
+	await expect(rows.locator('details.group')).toHaveCount(0);
+	await expect(rows.locator('details.tool:visible')).toHaveCount(3);
 });

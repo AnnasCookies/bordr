@@ -53,7 +53,7 @@
 		messageSegments,
 		hasTodoPlan,
 		onlyThinking,
-		onlyToolWork,
+		todoPlanForBlock,
 		proseBlocks,
 		workBlocks,
 		type MessageSegment
@@ -960,7 +960,6 @@
 		| {
 				kind: 'tools';
 				blocks: Block[];
-				turns: number;
 				/** How many of each tool, commonest first — the folded row's whole point. */
 				tally: { name: string; n: number }[];
 				key: string;
@@ -972,16 +971,6 @@
 		if (row.kind === 'pending') return 'user';
 		if (row.kind === 'tools') return 'assistant';
 		return row.message.role;
-	}
-
-	/** A turn that said nothing and only ran tools. Thinking stays visible. */
-	function toolsOnly(row: Row): boolean {
-		return (
-			row.kind === 'message' &&
-			row.message.role === 'assistant' &&
-			prose(row.message).length === 0 &&
-			onlyToolWork(row.message.blocks)
-		);
 	}
 
 	/** A row whose only VISIBLE content is thinking.
@@ -1007,56 +996,86 @@
 		);
 	}
 
-	/**
-	 * Fold runs of tool-only turns into one row.
-	 *
-	 * Five greps in a row are one piece of work, not five things the agent
-	 * said, and on a phone they push the actual reply off the screen. Off by
-	 * default: watching the work happen is the point for some people, and this
-	 * hides it behind a count.
-	 *
-	 * Only runs of two or more — collapsing a single call would add a row to
-	 * open for no less scrolling.
-	 */
+	// Codex often puts prose and several calls in one message. Group the
+	// visible calls in order, even when the run crosses a message boundary.
 	function groupTools(rows: Row[]): Row[] {
-		if (!prefs.value.groupTools) return rows;
+		if (!prefs.value.groupTools || !showTools) return rows;
+		type AssistantRow = Extract<Row, { kind: 'message' }>;
+		type Call = Extract<Block, { kind: 'tool' }>;
 		const out: Row[] = [];
-		for (let i = 0; i < rows.length; i++) {
-			if (!toolsOnly(rows[i])) {
-				out.push(rows[i]);
-				continue;
-			}
-			let j = i;
-			while (j + 1 < rows.length && toolsOnly(rows[j + 1])) j++;
-			if (j === i) {
-				out.push(rows[i]);
-				continue;
-			}
-			const run = rows.slice(i, j + 1) as Extract<Row, { kind: 'message' }>[];
-			const blocks = run.flatMap((r) => work(r.message));
-			// Count by tool, commonest first. "12 tool calls" says how much was
-			// hidden; "8 Bash · 3 Read · 1 Edit" says what it was, which is the
-			// difference between deciding to open it and having to.
-			// A plain record, not a Map: this is a local tally inside a pure
-			// function, and the lint rule that pushes Map towards SvelteMap is
-			// about reactive state, which this is not.
-			const counts: Record<string, number> = {};
-			for (const block of blocks) {
-				if (block.kind !== 'tool') continue;
-				counts[block.name] = (counts[block.name] ?? 0) + 1;
-			}
+		let calls: Call[] = [];
+		let start: AssistantRow | undefined;
+		let firstIndex = 0;
+		let offset = 0;
+		let plain: Block[] = [];
+		let owner: AssistantRow | undefined;
+
+		function flushPlain() {
+			if (!owner || !plain.length) return;
 			out.push({
-				kind: 'tools',
-				blocks,
-				turns: run.length,
-				tally: Object.entries(counts)
-					.map(([name, n]) => ({ name, n }))
-					.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
-				key: `g${run[0].key}`,
-				run: 'only'
+				...owner,
+				key: offset ? 'part' + offset + ':' + owner.key : owner.key,
+				message: { ...owner.message, blocks: plain }
 			});
-			i = j;
+			plain = [];
 		}
+
+		function append(row: AssistantRow, block: Block, index: number) {
+			if (owner !== row) flushPlain();
+			if (!plain.length) offset = index;
+			owner = row;
+			plain.push(block);
+		}
+
+		function flushCalls() {
+			if (!start) return;
+			if (calls.length === 1) append(start, calls[0], firstIndex);
+			else {
+				flushPlain();
+				const counts: Record<string, number> = Object.create(null);
+				for (const call of calls) counts[call.name] = (counts[call.name] ?? 0) + 1;
+				out.push({
+					kind: 'tools',
+					blocks: calls,
+					tally: Object.entries(counts)
+						.map(([name, n]) => ({ name, n }))
+						.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
+					key: 'g' + firstIndex + ':' + start.key,
+					run: 'only'
+				});
+			}
+			calls = [];
+			start = undefined;
+		}
+
+		for (const row of rows) {
+			if (
+				row.kind !== 'message' ||
+				row.message.role !== 'assistant' ||
+				!row.message.blocks?.length
+			) {
+				flushCalls();
+				flushPlain();
+				out.push(row);
+				continue;
+			}
+			for (const [index, block] of row.message.blocks.entries()) {
+				if (block.kind === 'thinking' && !prefs.value.showThinking) continue;
+				if (block.kind === 'tool' && block.supersededTodo) continue;
+				if (block.kind === 'tool' && !todoPlanForBlock(block)) {
+					if (!start) {
+						start = row;
+						firstIndex = index;
+					}
+					calls.push(block);
+				} else {
+					flushCalls();
+					append(row, block, index);
+				}
+			}
+		}
+		flushCalls();
+		flushPlain();
 		return out;
 	}
 
@@ -1114,7 +1133,7 @@
 
 	const rows = $derived.by((): Row[] => {
 		const base = detail.messages.length - visibleMessages.length;
-		const out: Row[] = visibleMessages.map((message, i) => ({
+		const initial: Row[] = visibleMessages.map((message, i) => ({
 			kind: 'message' as const,
 			message,
 			key: messageKeys[base + i],
@@ -1131,11 +1150,12 @@
 		for (const sent of [...pendingSends].sort((a, b) => a.at - b.at)) {
 			const at = (row: Row) =>
 				row.kind === 'message' ? (row.message.at ?? 0) : row.kind === 'pending' ? row.sent.at : 0;
-			let i = out.findIndex((row) => at(row) > sent.at);
-			if (i < 0) i = out.length;
-			out.splice(i, 0, { kind: 'pending', sent, key: `p${sent.id}`, run: 'only' as RunPos });
+			let i = initial.findIndex((row) => at(row) > sent.at);
+			if (i < 0) i = initial.length;
+			initial.splice(i, 0, { kind: 'pending', sent, key: `p${sent.id}`, run: 'only' as RunPos });
 		}
 
+		const out = groupTools(initial);
 		// Join adjacent VISIBLE thinking-only rows. A hidden tool-only turn is not
 		// a gap on screen and must not break the stack; a visible tool or reply is.
 		let previousThinking = false;
@@ -1173,7 +1193,7 @@
 			const below = i < drawn.length - 1 && speakerOf(drawn[i + 1]) === me;
 			drawn[i].run = above && below ? 'mid' : above ? 'last' : below ? 'first' : 'only';
 		}
-		return groupTools(out);
+		return out;
 	});
 
 	/**
@@ -3854,7 +3874,7 @@
 									{/if}
 								{:else if row.kind === 'tools'}
 									<!--
-									A folded run of tool-only turns. One row, opened on demand —
+									A folded run of consecutive calls. One row, opened on demand —
 									the transcript keeps the shape of the conversation and the
 									work is still one tap away.
 
