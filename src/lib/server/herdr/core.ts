@@ -85,6 +85,17 @@ export function agentKind(t: CoreTerminal): string {
 	return t.reported && app ? app : '';
 }
 
+// Codex can close its rollout between writes. Core keeps the current
+// thread id for resume. Never accept a file path from terminal labels.
+function codexThread(t: CoreTerminal): string {
+	const id = t.labels?.['resume.id'];
+	return t.labels?.['resume.app'] === 'codex' &&
+		typeof id === 'string' &&
+		/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+		? id
+		: '';
+}
+
 /**
  * This host's terminal with the agent behind a wrapper or a shell put in
  * front, so its kind, transcript and status all follow the agent itself
@@ -442,6 +453,7 @@ export class CoreClient extends HerdrClient {
 				const kind = agentKind(t);
 				const pid = t.foreground?.pid;
 				if (!kind || !pid || !Number.isInteger(pid)) return;
+				if (kind === 'codex' && codexThread(t)) return;
 				const known = this.remoteSessions.get(pid);
 				// Claude's id can change under the same pid: `/clear`, or on Windows a
 				// new Claude in the same shell. The others keep theirs for life.
@@ -497,12 +509,14 @@ export class CoreClient extends HerdrClient {
 		const { space, tab } = this.where(view, t);
 		const kind = agentKind(t);
 		const pid = t.foreground?.pid;
+		const thread = kind === 'codex' ? codexThread(t) : '';
 		const session =
-			kind && pid
+			thread ||
+			(kind && pid
 				? this.prefix
 					? (this.remoteSessions.get(pid)?.value ?? '')
 					: sessionForProcess(kind, pid)
-				: '';
+				: '');
 		return {
 			pane_id: t.address,
 			workspace_id: space,
