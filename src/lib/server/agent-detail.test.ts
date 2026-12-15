@@ -181,3 +181,23 @@ it('keeps the default Codex window when three recent prompts already fit', async
 	expect(detail.messages).toHaveLength(3);
 	expect(detail.hasMore).toBe(true);
 });
+
+it('shows a quiet Codex welcome only while the idle screen contains no real output', async () => {
+	fixture.raw = { pane_id: 'fixture', agent: 'codex', agent_status: 'idle', cwd: '/pane' };
+	fixture.visible = [
+		'  >_ OpenAI Codex (v0.177.4)',
+		'  ~/bordr',
+		('    ' + '\u2800'.repeat(120) + '\n').repeat(16),
+		'› Ask Codex to do anything',
+		'← for agents · ? for shortcuts',
+		'GPT-6.3-Astra default · ~/bordr · Ready'
+	].join('\n');
+	const welcome = await read();
+	expect(welcome.degradedMessage).toBe('Codex is ready.');
+	expect(welcome.messages).toEqual([]);
+	expect(welcome.screenTail).toContain('Ask Codex');
+	fixture.visible = fixture.visible.replace('› Ask', 'Connection failed\n› Ask');
+	const failed = await read();
+	expect(failed.messages[0].text).toContain('Connection failed');
+	expect(failed.messages[0].text).not.toContain('\u2800');
+});

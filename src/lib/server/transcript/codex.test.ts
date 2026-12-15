@@ -284,6 +284,27 @@ describe('Codex images and answers', () => {
 			call_id,
 			output
 		});
+		const reply = (id: string) => ({
+			type: 'message',
+			role: 'user',
+			content: [
+				{
+					type: 'input_text',
+					text:
+						'<send_user_message_question_reply>\n' +
+						JSON.stringify([
+							{
+								answer: 'Red',
+								question: 'Which?',
+								questionItemId: JSON.stringify(['request_user_input_async', id, 0])
+							}
+						]) +
+						'\n</send_user_message_question_reply>'
+				}
+			]
+		});
+		expect(pendingAsk(parse(ask, reply('other')))).not.toBeNull();
+		expect(pendingAsk(parse(ask, result('id', '{"accepted":true}'), reply('id')))).toBeNull();
 		const answers = JSON.stringify({ answers: { q: { answers: ['Red'] } } });
 		expect(pendingAsk(parse(ask, result('id', 'queued')))).not.toBeNull();
 		expect(pendingAsk(parse(ask, result('other', answers)))).not.toBeNull();

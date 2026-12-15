@@ -73,6 +73,42 @@ function askFrom(payload: Payload): Message['ask'] | null {
 	}
 }
 
+// Codex 0.177 sends the actual answer as a tagged user message after
+// acknowledging the tool. Consume it before injected context is filtered out.
+function clearAnsweredQuestions(text: string, questions: Map<string, Message>): void {
+	const reply =
+		/^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/.exec(
+			text.trim()
+		);
+	if (!reply) return;
+	let rows: unknown;
+	try {
+		rows = JSON.parse(reply[1]);
+	} catch {
+		return;
+	}
+	if (!Array.isArray(rows)) return;
+	for (const row of rows) {
+		if (
+			typeof row?.answer !== 'string' ||
+			!row.answer.trim() ||
+			typeof row.questionItemId !== 'string'
+		)
+			continue;
+		try {
+			const item = JSON.parse(row.questionItemId);
+			if (!Array.isArray(item) || item[0] !== 'request_user_input_async' || item[2] !== 0) continue;
+			const question = questions.get(item[1]);
+			if (!question?.ask || question.ask.question !== row.question) continue;
+			delete question.ask;
+			questions.delete(item[1]);
+		} catch {
+			// A malformed item cannot identify a question.
+			continue;
+		}
+	}
+}
+
 // The async tool can acknowledge a question before the user answers it.
 function hasAnswers(output: unknown): boolean {
 	try {
@@ -242,6 +278,7 @@ export const codexAdapter: Adapter = {
 					messages.push(fromBlocks(role, blocks, undefined, at));
 					continue;
 				}
+				if (role === 'user' && questions.size) clearAnsweredQuestions(text, questions);
 				if (!text.trim() || (role === 'user' && isInjectedContext(text))) continue;
 				messages.push(
 					role === 'assistant'

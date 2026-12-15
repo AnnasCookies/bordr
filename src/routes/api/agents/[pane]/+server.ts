@@ -35,7 +35,7 @@ import { extractStatusLines } from '#lib/server/status.js';
 import { extractActivity } from '#lib/server/activity.js';
 import { piScreenWorking, piTranscriptSettled, piStatusDiagnostic } from '#lib/server/pi-status.js';
 import { stripAnsi } from '#lib/ansi.js';
-import { cleanSnapshot } from '#lib/server/snapshot.js';
+import { cleanSnapshot, codexWelcome } from '#lib/server/snapshot.js';
 import type { AgentDetail, Message } from '#lib/types.js';
 import type { RequestHandler } from './$types';
 
@@ -321,7 +321,18 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		// Message by hand rather than through an adapter, and a message with no
 		// `blocks` renders as an empty bubble — the snapshot, which is the whole
 		// point of the degraded path, vanished.
-		messages = [backfillBlocks({ role: 'assistant', text: cleanSnapshot(visible), tools: [] })];
+		const text = cleanSnapshot(visible);
+		if (
+			summary.agent === 'codex' &&
+			summary.status === 'idle' &&
+			degraded === 'no-session' &&
+			!sessionId &&
+			codexWelcome(text)
+		) {
+			reason = 'Codex is ready.';
+		} else {
+			messages = [backfillBlocks({ role: 'assistant', text, tools: [] })];
+		}
 		hasMore = false;
 	}
 
