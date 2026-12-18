@@ -680,24 +680,38 @@ export class CoreClient extends HerdrClient {
 				});
 				return {} as T;
 			}
-			case 'agent.prompt':
-				// No `force`: typing into a blocked agent can answer its dialog (a
-				// permission "Yes"). Core refuses like the TUI did, and the routes
-				// already turn `agent_blocked` into "answer it in terminal view".
-				try {
-					await sendOnceSettled(() =>
+			case 'agent.prompt': {
+				// No `force` at first: typing into a blocked agent can answer its
+				// dialog (a permission "Yes"). Core refuses like the TUI did, and the
+				// routes already turn `agent_blocked` into "answer it in terminal view".
+				const send = (force: boolean) =>
+					sendOnceSettled(() =>
 						this.call(
 							'terminal.send',
-							{ terminal: target, text: String(params.text ?? '') },
+							{ terminal: target, text: String(params.text ?? ''), ...(force && { force }) },
 							timeoutMs
 						)
 					);
+				try {
+					await send(false);
 				} catch (e) {
-					if (e instanceof HerdrRequestError && e.code === 'blocked')
+					if (!(e instanceof HerdrRequestError && e.code === 'blocked')) throw e;
+					// Except a lapsed sign-in. Claude Code reports itself blocked
+					// (`auth`) until it is sent `/login`, so refusing left no way to
+					// send it ("t5 is blocked (auth)"). The code the login asks for
+					// next goes into the same box. promptAgent has already refused a
+					// picker it could read on screen, the login's own method list
+					// among them. If the status can't be read, the refusal stands.
+					const status = await this.terminal(target).then(
+						(t) => t.status,
+						() => null
+					);
+					if (status?.state !== 'blocked' || status.kind !== 'auth')
 						throw new HerdrRequestError('agent_blocked', e.message);
-					throw e;
+					await send(true);
 				}
 				return {} as T;
+			}
 			case 'pane.process_info': {
 				const t = await this.terminal(target);
 				const fg = t.foreground;

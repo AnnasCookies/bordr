@@ -576,8 +576,12 @@ describe('CoreClient over a socket', () => {
 		asking: 'blocked',
 		failed: 'error',
 		busy: 'working',
-		'mac/asking': 'blocked'
+		'mac/asking': 'blocked',
+		login: 'blocked',
+		'mac/login': 'blocked'
 	};
+	/** Why a blocked terminal is blocked, where the program said. */
+	const kinds: Record<string, string> = { asking: 'question', login: 'auth', 'mac/login': 'auth' };
 	const doc = {
 		spaces: [
 			{
@@ -610,7 +614,13 @@ describe('CoreClient over a socket', () => {
 												address: msg.params.terminal,
 												labels: { 'herdr.seen': '1' },
 												...(states[msg.params.terminal]
-													? { status: { app: 'claude-code', state: states[msg.params.terminal] } }
+													? {
+															status: {
+																app: 'claude-code',
+																state: states[msg.params.terminal],
+																kind: kinds[msg.params.terminal] ?? null
+															}
+														}
 													: {})
 											}
 										}
@@ -622,16 +632,22 @@ describe('CoreClient over a socket', () => {
 												? { generation: 1, version: '0.1.17', core: { name: 'box' } }
 												: undefined;
 					if (msg.method === 'terminal.send') {
+						// Core types past a block only when told to.
+						const { terminal, force } = msg.params;
 						socket.write(
-							JSON.stringify({
-								jsonrpc: '2.0',
-								id: msg.id,
-								error: {
-									code: -32000,
-									message: 't1 is blocked (question)',
-									data: { kind: 'blocked' }
-								}
-							}) + '\n'
+							JSON.stringify(
+								force
+									? { jsonrpc: '2.0', id: msg.id, result: { turn: 1 } }
+									: {
+											jsonrpc: '2.0',
+											id: msg.id,
+											error: {
+												code: -32000,
+												message: `${terminal} is blocked (${kinds[terminal] ?? 'question'})`,
+												data: { kind: 'blocked' }
+											}
+										}
+							) + '\n'
 						);
 						continue;
 					}
@@ -706,6 +722,31 @@ describe('CoreClient over a socket', () => {
 		await expect(
 			new CoreClient(path).request('agent.prompt', { target: 't1', text: 'yes' })
 		).rejects.toMatchObject({ code: 'agent_blocked' });
+	});
+
+	/** The bug: a lapsed sign-in refused the `/login` that ends it ("t5 is blocked (auth)"). */
+	it('sends past a block that is only asking for a sign-in, here or on a linked machine', async () => {
+		for (const [client, terminal] of [
+			[new CoreClient(path), 'login'],
+			[new CoreClient(path, undefined, 'scope', 'mac'), 'mac/login']
+		] as const) {
+			calls.length = 0;
+			await client.request('agent.prompt', { target: 'login', text: '/login' });
+			const sends = calls.filter((c) => c.method === 'terminal.send').map((c) => c.params);
+			// Asked plainly first, so core's own check still runs.
+			expect(sends).toEqual([
+				{ terminal, text: '/login' },
+				{ terminal, text: '/login', force: true }
+			]);
+		}
+	});
+
+	it('never forces a send past a question or a permission', async () => {
+		calls.length = 0;
+		const refused = new CoreClient(path).request('agent.prompt', { target: 'asking', text: 'yes' });
+		await expect(refused).rejects.toMatchObject({ code: 'agent_blocked' });
+		await expect(refused).rejects.toThrow('blocked (question)');
+		expect(calls.filter((c) => c.method === 'terminal.send')).toHaveLength(1);
 	});
 
 	it("serves another machine's terminals by their own ids, asking that machine's doc", async () => {
