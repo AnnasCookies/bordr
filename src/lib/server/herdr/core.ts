@@ -698,10 +698,9 @@ export class CoreClient extends HerdrClient {
 					if (!(e instanceof HerdrRequestError && e.code === 'blocked')) throw e;
 					// Except a lapsed sign-in. Claude Code reports itself blocked
 					// (`auth`) until it is sent `/login`, so refusing left no way to
-					// send it ("t5 is blocked (auth)"). The code the login asks for
-					// next goes into the same box. promptAgent has already refused a
-					// picker it could read on screen, the login's own method list
-					// among them. If the status can't be read, the refusal stands.
+					// send it ("t5 is blocked (auth)"; status kind `auth`, hc 0.1.23).
+					// promptAgent has already refused a picker it could read on
+					// screen. If the status can't be read, the refusal stands.
 					const status = await this.terminal(target).then(
 						(t) => t.status,
 						() => null
