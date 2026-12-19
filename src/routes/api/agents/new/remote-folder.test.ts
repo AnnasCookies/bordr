@@ -87,7 +87,8 @@ it.each([
 			stdout: Buffer.from(`${windowsHome}\0${folder}`).toString('base64')
 		});
 		const result = remoteFolder(machine, typed);
-		if (allowed) await expect(result).resolves.toBe(folder);
+		// Handed back without the `\\?\` long-path prefix, which cmd.exe refuses.
+		if (allowed) await expect(result).resolves.toBe(folder.replace('\\\\?\\', ''));
 		else await expect(result).rejects.toMatchObject({ status: 400 });
 		expect(call).toHaveBeenLastCalledWith(
 			machine.core.socket,

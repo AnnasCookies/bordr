@@ -126,5 +126,6 @@ export async function remoteFolder(
 	if (folder !== home && !folder.startsWith(home.endsWith(root) ? home : home + root)) {
 		throw error(400, `Folder must be inside your home directory on ${machine.label}`);
 	}
-	return folder;
+	// Windows' final path is `\\?\C:\…`; plenty of tools, cmd.exe among them, refuse that form.
+	return folder.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
 }
