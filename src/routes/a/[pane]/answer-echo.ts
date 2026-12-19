@@ -1,3 +1,4 @@
+import { pickerIdentity } from '#lib/picker-shortcut.js';
 /**
  * What tapping one option of an on-screen picker should leave on the page.
  *
@@ -15,6 +16,35 @@
 
 interface OnScreenPicker {
 	multi: boolean;
+}
+
+/**
+ * How long a confirmed answer stays held while no read taken after it has
+ * landed. On a slow link the page can go many seconds on old data; showing
+ * the answered question again then is the "same question over and over" bug.
+ */
+export const STALE_HOLD_MS = 30_000;
+
+/**
+ * Which question a card is, for holding it: the question and its answers.
+ * Looser than `pickerIdentity` because Codex's question comes from the
+ * transcript first and from the screen once the answer opens it, with a
+ * write-in row added, and both are the same question.
+ */
+export function holdKey(
+	picker:
+		| {
+				question: string | null;
+				options: { label: string; writeIn?: boolean }[];
+		  }
+		| null
+		| undefined
+): string {
+	if (!picker) return '';
+	const answers = picker.options
+		.filter((o) => !o.writeIn && !/^Other(?: \(write an answer\))?$/i.test(o.label))
+		.map((o) => o.label);
+	return JSON.stringify([picker.question?.replace(/\s+/g, ' ').trim() ?? '', answers]);
 }
 
 /** Whether tapping an option is echoed as a message you sent. */
@@ -57,6 +87,8 @@ export function cardHeld(
 		answeredScope: string;
 		answeredKey: string;
 		answeredAt: number;
+		/** When the last read the page actually applied was started. */
+		freshAt: number;
 		now: number;
 	},
 	holdMs: number
@@ -73,6 +105,29 @@ export function cardHeld(
 		state.answeredPaneId === state.paneId &&
 		state.answeredKey !== '' &&
 		state.answeredKey === state.pickerKey &&
-		state.now - state.answeredAt < holdMs
+		answerHeld(state, holdMs)
 	);
+}
+
+/**
+ * The key a held card is matched by. Only Codex shows one question from two
+ * sources, so only Codex gets the loose key. Everywhere else the full
+ * identity stands: two Claude permission prompts differ only in `context`
+ * (the command), and the second must not be hidden as the first.
+ */
+export function heldKey(picker: Parameters<typeof pickerIdentity>[0], agent: string): string {
+	return agent === 'codex' ? holdKey(picker) : pickerIdentity(picker);
+}
+
+/**
+ * The hold after a confirmed answer: `holdMs` once a read taken after the
+ * answer has landed, and up to `STALE_HOLD_MS` while none has. A clock alone
+ * ran out on a slow link with the old question still on the page.
+ */
+export function answerHeld(
+	state: { answeredAt: number; freshAt: number; now: number },
+	holdMs: number
+): boolean {
+	const age = state.now - state.answeredAt;
+	return age < holdMs || (state.freshAt < state.answeredAt && age < STALE_HOLD_MS);
 }
