@@ -627,7 +627,7 @@ describe('CoreClient over a socket', () => {
 									: msg.method === 'terminal.label'
 										? {}
 										: msg.method === 'terminal.run'
-											? { address: 't9' }
+											? { address: msg.params.on ? 'mac/t9' : 't9' }
 											: msg.method === 'hello'
 												? { generation: 1, version: '0.1.17', core: { name: 'box' } }
 												: undefined;
@@ -775,6 +775,29 @@ describe('CoreClient over a socket', () => {
 			terminal: 'mac/t2',
 			labels: { 'herdr.seen': '4' }
 		});
+	});
+
+	it('creates a shell tab in the requested space on the selected machine', async () => {
+		for (const machine of ['', 'mac']) {
+			const client = new CoreClient(path, undefined, '', machine);
+			calls.length = 0;
+			await expect(client.request('tab.create', { workspace_id: 'sp1' })).resolves.toEqual({
+				root_pane: { pane_id: 't9' }
+			});
+			expect(calls.filter((c) => c.method === 'terminal.run').map((c) => c.params)).toEqual([
+				{
+					...(machine ? { on: machine } : {}),
+					cwd: machine ? '/home/u' : '/home/u/repo',
+					no_parent: true,
+					labels: { 'herdr.space': 'sp1', 'herdr.seen': '0' }
+				}
+			]);
+			await expect(client.request('tab.create', { workspace_id: 'missing' })).rejects.toThrow();
+			await expect(
+				client.request('tab.create', { workspace_id: 'sp1', pane_id: 't404' })
+			).rejects.toThrow(/Pane no longer available/);
+			expect(calls.filter((c) => c.method === 'terminal.run')).toHaveLength(1);
+		}
 	});
 
 	it('starts codex without its daemon, so its work stays in the terminal', async () => {

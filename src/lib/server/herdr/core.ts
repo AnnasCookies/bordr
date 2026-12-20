@@ -21,7 +21,7 @@ import type { HerdrEvent } from './protocol';
  * workspaces and tabs are herdr-app's, kept in core's `herdr-app` document.
  * This client answers the TUI calls bordr makes from those, so the routes,
  * the tree, push and the projector work unchanged. Layout edits (split, swap,
- * zoom, ratios, new tabs), worktrees and config reload have no core
+ * zoom, ratios), worktrees and config reload have no core
  * equivalent and fail with `unsupported`; the UI hides them on core.
  *
  * shortcut: terminals on core's other machines (`tm-dev/t1`) are left out —
@@ -354,19 +354,26 @@ export class CoreClient extends HerdrClient {
 		// the terminal's process, holds the rollout bordr reads.
 		const flags = kind === 'codex' && !args.includes('--no-daemon') ? ['--no-daemon'] : [];
 		const argv = viaLoginShell([kind, ...flags, ...args], shell);
+		return this.runInSpace(await this.spaceFor(cwd), cwd, argv);
+	}
+
+	// Without herdr.tab the app gives the terminal a new tab. With no argv
+	// core starts the selected machine's own shell.
+	private async runInSpace(space: string, cwd?: string, argv?: string[]): Promise<string> {
 		const result = await this.call<{ address?: string; terminal?: { address?: string } }>(
 			'terminal.run',
 			{
+				...(this.machine ? { on: this.machine } : {}),
 				argv,
 				cwd,
 				no_parent: true,
-				labels: { 'herdr.seen': '0', 'herdr.space': await this.spaceFor(cwd) }
+				labels: { 'herdr.seen': '0', 'herdr.space': space }
 			},
 			60_000
 		);
 		const address = result.address ?? result.terminal?.address;
 		if (!address) throw new HerdrRequestError('protocol_error', 'terminal.run returned no address');
-		return address;
+		return address.startsWith(this.prefix) ? address.slice(this.prefix.length) : address;
 	}
 
 	/** A fresh space id per folder for a minute, so two quick starts there share one space. */
@@ -605,6 +612,33 @@ export class CoreClient extends HerdrClient {
 					.filter((t) => t.state === 'live')
 					.map((t) => this.record(view, t));
 				return { panes } as T;
+			}
+			case 'tab.create': {
+				const view = await this.view();
+				const id = params.workspace_id;
+				const space = view.spaces.find((s) => s.id && s.id === id);
+				const pane = view.terminals.find(
+					(t) =>
+						t.state === 'live' && (!bare || t.address === bare) && this.where(view, t).space === id
+				);
+				// The pane you were on has gone: its folder is no longer known.
+				if (bare && !pane) throw new HerdrRequestError('not_found', 'Pane no longer available');
+				// Other is a bucket of unplaced terminals. Give the shell a real space.
+				const other = id === OTHER_SPACE && pane;
+				if (
+					!other &&
+					(!space?.id ||
+						(space.machine && space.machine !== this.machine) ||
+						(space.id.includes('/') && (!this.prefix || !space.id.startsWith(this.prefix))))
+				) {
+					throw new HerdrRequestError('not_found', 'Workspace no longer available');
+				}
+				const cwd = pane?.foreground?.cwd || pane?.cwd || space?.folder;
+				const label = other
+					? 'sp' + randomBytes(16).toString('hex')
+					: String(id).slice(String(id).lastIndexOf('/') + 1);
+				const pane_id = await this.runInSpace(label, cwd);
+				return { root_pane: { pane_id } } as T;
 			}
 			case 'workspace.list':
 			case 'tab.list': {
