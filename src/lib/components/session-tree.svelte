@@ -4,6 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { showBackArrow, touchPoints } from '#lib/header-chrome.js';
+	import FindBox from './find-box.svelte';
 	import Icon from './icon.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -428,6 +429,10 @@
 			{/if}
 		</div>
 	{/if}
+
+	<div class="shrink-0 border-b border-hairline px-2 py-1.5">
+		<FindBox label="Find in the session list" onpick={onselect} />
+	</div>
 
 	<!--
 		Machines on top, agents underneath — herdr's own shape. The top section

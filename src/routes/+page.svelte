@@ -36,6 +36,7 @@
 	import ChildRow from '#lib/components/child-row.svelte';
 	import AgentCompactRow from '#lib/components/agent-compact-row.svelte';
 	import ConnectionBanner from '#lib/components/connection-banner.svelte';
+	import FindBox from '#lib/components/find-box.svelte';
 	import InstallPrompt from '#lib/components/install-prompt.svelte';
 	import AppHeader from '#lib/components/app-header.svelte';
 	import Icon from '#lib/components/icon.svelte';
@@ -507,6 +508,10 @@
 		across, not easier.
 	-->
 			<main class="mx-auto w-full max-w-5xl flex-1 px-4 pt-3 pb-32 lg:pb-6">
+				<!-- The sidebar carries its own; two side by side would be one box twice. -->
+				{#if !(screen.wide && prefs.value.sidebarOpen)}
+					<div class="mb-3"><FindBox label="Find a space, agent or terminal" /></div>
+				{/if}
 				{#if sharedCount > 0}
 					<!--
 				Was nested INSIDE the rollup grid, so it sat in a 4-column cell and

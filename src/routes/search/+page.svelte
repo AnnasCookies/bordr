@@ -4,6 +4,7 @@
 	import SessionTree from '#lib/components/session-tree.svelte';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { agentStore } from '#lib/agents.svelte.js';
 	import { harnessText, STATUS_RAIL, UNKNOWN_RAIL } from '#lib/theme.js';
 	import TabBar from '#lib/components/tab-bar.svelte';
@@ -23,6 +24,15 @@
 	}
 
 	let q = $state('');
+	// The find box hands a name search on to here as `?q=`, on this page too.
+	$effect(() => {
+		const asked = page.url.searchParams.get('q');
+		if (asked === null) return;
+		q = asked;
+		// Asked from the drawer's own find box: the results are under it.
+		treeOpen = false;
+		run(0);
+	});
 	let searching = $state(false);
 	let truncated = $state(false);
 	let hits = $state<Hit[]>([]);
