@@ -678,7 +678,16 @@ export async function promptAgent(
 		// Core holds a paste for ~3 s after anyone types, and the `!` was typing.
 		// Typed keystrokes are not held, so the command goes the same way.
 		if (herdr instanceof CoreClient) {
-			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text: `${text}\r` }));
+			// Not `${text}\r`: Claude Code reads a long burst as a paste, and a
+			// `\r` inside a paste is a newline, so the command sat there unsent
+			// and the next message was typed underneath it. Enter goes on its own.
+			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text }));
+			await new Promise((r) => setTimeout(r, 300));
+			// A dialog that opened in that pause would take the Enter as its answer.
+			await refuseOpenDialog(address, expectedScope);
+			// Typed, not `pane.send_keys`: core holds a key press for seconds
+			// after typed text. A `\r` on its own, after a pause, is Enter.
+			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text: '\r' }));
 			return;
 		}
 	}
