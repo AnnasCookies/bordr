@@ -9,6 +9,13 @@ const claude = (model: string) =>
 const omp = (model: string) => JSON.stringify({ type: 'model_change', model });
 
 describe('parseModel', () => {
+	it('uses the latest Codex turn context', () => {
+		const turns = ['first', 'last'].map((model) =>
+			JSON.stringify({ type: 'turn_context', payload: { model } })
+		);
+		expect(parseModel(turns.join('\n'))).toBe('last');
+	});
+
 	/** Both shapes were taken off live transcripts. */
 	it('reads the model off a Claude Code assistant turn', () => {
 		expect(parseModel(claude('claude-opus-5'))).toBe('claude-opus-5');

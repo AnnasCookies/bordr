@@ -182,3 +182,62 @@ describe('codex adapter: request_user_input', () => {
 		expect(pendingAsk(answered)).toBeNull();
 	});
 });
+
+describe('Codex work in the conversation', () => {
+	const timestamp = '2026-12-13T12:00:00Z';
+	const parse = (...items: unknown[]) =>
+		codexAdapter.parse(
+			items
+				.map((payload) => JSON.stringify({ type: 'response_item', timestamp, payload }))
+				.join('\n')
+		);
+
+	it('keeps times for pending prompt placement', () => {
+		expect(
+			parse({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] })[0]
+				.at
+		).toBe(Date.parse(timestamp));
+	});
+
+	it('pairs parallel results by id without adding phantom calls', () => {
+		const [m] = parse(
+			{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Checking' }] },
+			{
+				type: 'function_call',
+				name: 'exec_command',
+				call_id: 'a',
+				arguments: '{"cmd":"git status"}'
+			},
+			{
+				type: 'custom_tool_call',
+				name: 'exec',
+				call_id: 'b',
+				input: 'text(await tools.exec_command({cmd:"pwd"}))'
+			},
+			{
+				type: 'custom_tool_call_output',
+				call_id: 'b',
+				output: [{ type: 'input_text', text: '/repo' }]
+			},
+			{
+				type: 'function_call_output',
+				call_id: 'a',
+				output: 'Process exited with code 1\nOutput:\nfailed'
+			}
+		);
+		expect(m.tools).toHaveLength(2);
+		expect(m.blocks).toMatchObject([
+			{ kind: 'text', text: 'Checking' },
+			{
+				kind: 'tool',
+				summary: 'git status',
+				input: { cmd: 'git status' },
+				result: { isError: true }
+			},
+			{ kind: 'tool', input: { input: expect.stringContaining('pwd') }, result: { text: '/repo' } }
+		]);
+	});
+	it('ignores orphan results when reading a tail', () => {
+		expect(parse({ type: 'function_call_output', call_id: 'missing', output: 'old' })).toEqual([]);
+	});
+});

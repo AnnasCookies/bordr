@@ -1,7 +1,8 @@
 import { access, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Adapter, Message, ToolCall } from './types';
+import { toResult } from './claude';
+import { fromBlocks, type Adapter, type Block, type Message } from './types';
 
 interface ContentBlock {
 	type?: string;
@@ -14,10 +15,14 @@ interface Payload {
 	content?: ContentBlock[];
 	name?: string;
 	arguments?: string;
+	call_id?: string;
+	input?: string;
+	output?: unknown;
 	action?: { command?: string[] };
 }
 
 interface Entry {
+	timestamp?: string;
 	type?: string;
 	payload?: Payload;
 }
@@ -67,19 +72,33 @@ function askFrom(payload: Payload): Message['ask'] | null {
 	}
 }
 
-function summarise(payload: Payload): string {
-	if (Array.isArray(payload.action?.command)) return payload.action.command.join(' ').slice(0, 80);
-	if (typeof payload.arguments === 'string') {
-		try {
-			const args = JSON.parse(payload.arguments) as Record<string, unknown>;
-			const first = args.command ?? args.path ?? args.file_path ?? args.query;
-			if (typeof first === 'string') return first.slice(0, 80);
-			if (Array.isArray(first)) return first.join(' ').slice(0, 80);
-		} catch {
-			return payload.arguments.slice(0, 80);
-		}
+function toolInput(payload: Payload): Record<string, unknown> | null {
+	if (Array.isArray(payload.action?.command)) return { command: payload.action.command.join(' ') };
+	if (typeof payload.input === 'string') return { input: payload.input };
+	if (typeof payload.arguments !== 'string') return null;
+	try {
+		const args = JSON.parse(payload.arguments);
+		if (args && typeof args === 'object' && !Array.isArray(args)) return args;
+	} catch {
+		// Older calls can carry a plain command instead of JSON.
 	}
-	return '';
+	return { input: payload.arguments };
+}
+
+function summarise(args: Record<string, unknown> | null): string {
+	if (!args) return '';
+	const first =
+		args.cmd ??
+		args.command ??
+		args.path ??
+		args.file_path ??
+		args.query ??
+		args.description ??
+		args.input;
+	const text = Array.isArray(first) ? first.join(' ') : typeof first === 'string' ? first : '';
+	// Custom exec wraps the command in JavaScript. Keep the complete source in the disclosure.
+	const command = /\bcmd["']?\s*:\s*["'`]([^"'\n`]+)/.exec(text.slice(0, 512))?.[1];
+	return (command ?? text).slice(0, 80).replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -150,6 +169,7 @@ export const codexAdapter: Adapter = {
 
 	parse(jsonl: string): Message[] {
 		const messages: Message[] = [];
+		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -165,38 +185,68 @@ export const codexAdapter: Adapter = {
 			if (entry.type !== 'response_item') continue;
 			const payload = entry.payload;
 			if (!payload) continue;
+			const at = Date.parse(entry.timestamp ?? '') || 0;
 
 			if (payload.type === 'message') {
 				const role = payload.role;
 				if (role !== 'user' && role !== 'assistant') continue; // developer = scaffolding
-				const text = (payload.content ?? [])
-					.filter((b) => b.type && TEXT_TYPES.has(b.type) && b.text)
+				if (!Array.isArray(payload.content)) continue;
+				const text = payload.content
+					.filter((b) => b?.type && TEXT_TYPES.has(b.type) && typeof b.text === 'string')
 					.map((b) => b.text as string)
 					.join('\n\n');
 				if (!text.trim()) continue;
 				if (role === 'user' && isInjectedContext(text)) continue;
-				messages.push({ role, text, tools: [] });
+				messages.push(
+					role === 'assistant'
+						? fromBlocks(role, [{ kind: 'text', text }], undefined, at)
+						: { role, text, tools: [], ...(at ? { at } : {}) }
+				);
 				continue;
 			}
 
-			// Tool activity attaches to the preceding assistant turn so the
-			// UI can fold it behind "show the work", as it does for Claude.
-			if (payload.type && /function_call|local_shell_call|custom_tool_call/.test(payload.type)) {
-				const tool: ToolCall = {
-					name: payload.name ?? (payload.action?.command ? 'shell' : 'tool'),
-					summary: summarise(payload)
-				};
-				// request_user_input(_async) carries the question and options;
-				// the phone turns it into a card and types the answer back.
-				const ask = /request_user_input/.test(tool.name) ? askFrom(payload) : null;
-				if (ask) {
-					tool.summary = ask.question;
-					messages.push({ role: 'assistant', text: '', tools: [tool], ask });
-					continue;
-				}
-				const last = messages.at(-1);
-				if (last?.role === 'assistant') last.tools.push(tool);
-				else messages.push({ role: 'assistant', text: '', tools: [tool] });
+			if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+				const id = payload.call_id;
+				if (!id) continue;
+				const tool = pending.get(id);
+				if (!tool) continue; // The call may be outside the tail we read.
+				const result = toResult({ content: payload.output });
+				result.isError = /^Process exited with code -?[1-9]\d*$/m.test(result.text);
+				tool.result = result;
+				pending.delete(id);
+				continue;
+			}
+			if (
+				payload.type !== 'function_call' &&
+				payload.type !== 'local_shell_call' &&
+				payload.type !== 'custom_tool_call'
+			)
+				continue;
+
+			const name =
+				typeof payload.name === 'string'
+					? payload.name
+					: payload.action?.command
+						? 'shell'
+						: 'tool';
+			const ask = /request_user_input/.test(name) ? askFrom(payload) : null;
+			const input = toolInput(payload);
+			const summary = ask?.question ?? summarise(input);
+			const tool: Extract<Block, { kind: 'tool' }> = {
+				kind: 'tool',
+				name,
+				summary,
+				input,
+				result: null,
+				diffs: []
+			};
+			if (payload.call_id) pending.set(payload.call_id, tool);
+			const last = messages.at(-1);
+			if (ask || last?.role !== 'assistant' || !last.blocks || last.ask) {
+				messages.push(fromBlocks('assistant', [tool], ask ?? undefined, at));
+			} else {
+				last.blocks.push(tool);
+				last.tools.push({ name, summary });
 			}
 		}
 		return messages;

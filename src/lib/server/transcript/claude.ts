@@ -194,7 +194,7 @@ function resultImages(content: unknown): { images: string[]; dropped: number } {
 	return { images, dropped };
 }
 
-function toResult(block: ContentBlock): ToolResult {
+export function toResult(block: Pick<ContentBlock, 'content' | 'is_error'>): ToolResult {
 	const full = resultText(block.content).replace(/\s+$/, '');
 	const lines = full.split('\n');
 	const kept = lines.slice(0, MAX_RESULT_LINES);

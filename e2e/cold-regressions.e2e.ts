@@ -1866,3 +1866,24 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 		expect(await pre.evaluate(gap)).toBeGreaterThanOrEqual(0);
 	}
 });
+
+test('a Codex command shows its own text and its output on a narrow phone', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 640 });
+	const state = await fixture(page, { showWork: true });
+	state.picker = false;
+	state.extraBlocks = [
+		{
+			kind: 'tool',
+			name: 'exec_command',
+			summary: 'git status',
+			input: { cmd: 'git status' },
+			result: { text: 'working tree clean', isError: false, truncatedLines: 0 },
+			diffs: []
+		}
+	];
+	await openPane(page);
+	const tool = page.locator('details.tool').filter({ hasText: 'git status' }).first();
+	await tool.locator('summary').click({ timeout: 4000 });
+	await expect(tool.locator('.body')).toContainText('working tree clean');
+	await expect(tool.locator('.body')).toContainText('git status');
+});
