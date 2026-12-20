@@ -475,9 +475,23 @@ test('Tab completes the highlighted slash command', async ({ page }) => {
 	await expect(page.getByRole('listbox', { name: 'Slash commands' })).toBeHidden();
 });
 
+/**
+ * No write under /api/agents may reach a real pane. These run against whatever
+ * agents are live, and the composer changes what Send does with the pane's
+ * state: with a question open it types into that question through `/type`.
+ * Stubbing `/prompt` alone once put a test's text into a live answer as a note.
+ * Register this BEFORE any narrower route, which then takes precedence.
+ */
+async function refuseWrites(page: import('@playwright/test').Page) {
+	await page.route('**/api/agents/**', (route) =>
+		route.request().method() === 'GET' ? route.fallback() : route.abort()
+	);
+}
+
 test('a successful slash command leaves a visible receipt', async ({ page }) => {
 	const href = await firstPane(page);
 	if (!href) test.skip(true, 'no agents running');
+	await refuseWrites(page);
 	await page.goto(href as string);
 
 	const pane = decodeURIComponent((href as string).replace('/a/', ''));
@@ -494,6 +508,30 @@ test('a successful slash command leaves a visible receipt', async ({ page }) => 
 	await page.getByRole('textbox', { name: 'Message' }).fill('/reload');
 	await page.getByRole('button', { name: 'Send' }).click();
 	await expect(page.getByText('✓ Pi reloaded', { exact: true })).toBeVisible();
+});
+
+test('a send that gets no answer is shown as unconfirmed, not as a raw fetch error', async ({
+	page
+}) => {
+	const href = await firstPane(page);
+	if (!href) test.skip(true, 'no agents running');
+	// A dropped connection, for every write: the request may have landed with
+	// only the reply lost, so the message must not be handed back as unsent.
+	await refuseWrites(page);
+	await page.goto(href as string);
+
+	const box = page.getByRole('textbox', { name: 'Message' });
+	// With a question open, Send types into it instead of sending a turn.
+	if (/question/i.test((await box.getAttribute('placeholder')) ?? ''))
+		test.skip(true, 'the first pane has a question open');
+	await box.fill('no answer check');
+	await page.getByRole('button', { name: 'Send' }).click();
+	// By role: the pane's own transcript can hold any of these words.
+	const notices = page.getByRole('status');
+	await expect(notices.filter({ hasText: 'no answer check' })).toContainText(
+		'Delivery unconfirmed'
+	);
+	await expect(notices.filter({ hasText: 'Failed to fetch' })).toHaveCount(0);
 });
 
 test('route refresh waits for a pause in typing', async ({ page }) => {

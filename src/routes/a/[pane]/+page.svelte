@@ -535,6 +535,7 @@
 			return;
 		}
 		resourceMenu = null;
+		const from = detail.paneId;
 		try {
 			const response = await track(() =>
 				fetch('/api/control', {
@@ -551,7 +552,7 @@
 			if (body?.paneId) await openSplitPane(body.paneId);
 			else await invalidateAll();
 		} catch (e) {
-			sendError = (e as Error).message;
+			if (detail.paneId === from) sendError = failureText(e, 'action');
 		}
 	}
 
@@ -615,6 +616,18 @@
 	let statusOpen = $state(false);
 	let uncertain = $state<string | null>(null);
 	let sendError = $state<string | null>(null);
+	/**
+	 * A notice belongs to the pane it happened on. This page outlives the pane
+	 * (only the `[pane]` param changes), so one failed call used to sit above
+	 * the input of every session opened after it.
+	 */
+	let noticePane = '';
+	$effect(() => {
+		if (noticePane === detail.paneId) return;
+		noticePane = detail.paneId;
+		sendError = null;
+		uncertain = null;
+	});
 	let scrollback = $state<string | null>(null);
 	let scrollbackLines = $state(400);
 	let loadingBack = $state(false);
@@ -2218,6 +2231,17 @@
 		return new Error(body?.message ?? `${what} failed: ${response.status}`);
 	}
 
+	/**
+	 * What to say when a call failed. A fetch that got no HTTP answer rejects
+	 * with the browser's own text ("Failed to fetch"), which names nothing, and
+	 * no answer is not proof that nothing was delivered.
+	 */
+	function failureText(e: unknown, what: string): string {
+		return e instanceof TypeError
+			? `bordr gave no answer for that ${what}. It may or may not have landed, so look before doing it again.`
+			: (e as Error).message;
+	}
+
 	/** Snapshot-rendered agents have no transcript to page through — pull
 	 *  more of the terminal's own scrollback instead of showing one screen. */
 	async function loadScrollback(lines: number) {
@@ -2275,6 +2299,8 @@
 		}
 	});
 	$effect(() => {
+		// Re-raised on a pane change too, after the per-pane reset above wipes it.
+		void pickerPane;
 		if (!draft.trim()) draftNeedsSourceChoice = false;
 		else if (draftNeedsSourceChoice)
 			uncertain =
@@ -2475,7 +2501,10 @@
 			if (echo !== null) removeStoredPending(paneId, echo);
 			if (detail.paneId === paneId) {
 				pendingSends = pendingSends.filter((p) => p.id !== echo);
-				uncertain = `Delivery could not be verified: ${(e as Error).message}. Check before sending again.`;
+				uncertain =
+					e instanceof TypeError
+						? failureText(e, 'answer')
+						: `Delivery could not be verified: ${(e as Error).message}. Check before sending again.`;
 			}
 		} finally {
 			busy = false;
@@ -2521,7 +2550,7 @@
 			if (!r.ok) throw await failure(r, 'keys');
 			return true;
 		} catch (e) {
-			sendError = (e as Error).message;
+			if (detail.paneId === paneId) sendError = failureText(e, 'key press');
 			return false;
 		} finally {
 			refreshSoon();
@@ -2601,7 +2630,14 @@
 						return;
 					}
 					// Arrows finish first. Never confirm an index read before their POSTs.
-					const response = await fetch(`/api/agents/${encodeURIComponent(originPane)}`);
+					// A read, not the answer: if it fails nothing has been sent.
+					const response = await fetch(`/api/agents/${encodeURIComponent(originPane)}`).catch(
+						() => null
+					);
+					if (!response) {
+						if (valid()) sendError = 'Could not read the question again. Nothing was sent.';
+						return;
+					}
 					if (!response.ok || !valid()) return;
 					const fresh = (await response.json()) as typeof detail;
 					if (
@@ -2624,7 +2660,7 @@
 						});
 				})
 				.catch((e) => {
-					if (valid()) sendError = (e as Error).message;
+					if (valid()) sendError = failureText(e, 'answer');
 				});
 		};
 		window.addEventListener('keydown', onPickerKey, true);
@@ -2695,7 +2731,7 @@
 			if (!sent.ok) throw await failure(sent, 'type');
 			return true;
 		} catch (e) {
-			sendError = (e as Error).message;
+			if (detail.paneId === paneId) sendError = failureText(e, 'typing');
 			return false;
 		}
 	}
@@ -2833,17 +2869,23 @@
 				if (optimistic) acknowledgePending(paneId, optimistic, receivedAt(body));
 				clearAttachments();
 			} else {
+				// Null when the connection dropped before any answer came back. The
+				// request may have reached herdr with only the reply lost, so that
+				// is the same doubt as a 504 below and not a failed send.
 				const sent = await fetch(`/api/agents/${encodeURIComponent(paneId)}/prompt`, {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({ text })
-				});
+				}).catch(() => null);
 				// Herdr took it but has not confirmed it: it may still land, so the
 				// bubble stays as unconfirmed and the draft is not handed back to
 				// be sent twice.
-				if (sent.status === 504 && optimistic) {
+				if ((!sent || sent.status === 504) && optimistic) {
 					acknowledgePending(paneId, optimistic, { state: 'unconfirmed' });
+					// The warning sits with the live rows, which scrollback hides.
+					scrollback = null;
 				} else {
+					if (!sent) throw new TypeError('no answer');
 					if (!sent.ok) throw await failure(sent, 'send');
 					const body = (await sent.json().catch(() => null)) as {
 						command?: { name?: string; message?: string } | null;
@@ -2862,12 +2904,12 @@
 				removeStoredPending(paneId, optimistic);
 				const restored = draftStore?.restore(paneId, text) ?? text;
 				if (detail.paneId === paneId) {
-					sendError = (e as Error).message;
+					sendError = failureText(e, 'message');
 					pendingSends = pendingSends.filter((p) => p.id !== optimistic);
 					draft = restored;
 				}
 			} else if (detail.paneId === paneId) {
-				sendError = (e as Error).message;
+				sendError = failureText(e, 'message');
 			}
 		}
 		busy = false;
