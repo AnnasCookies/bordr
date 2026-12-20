@@ -680,6 +680,16 @@ export class CoreClient extends HerdrClient {
 				});
 				return {} as T;
 			}
+			case 'pane.put_file': {
+				// Lands beside the terminal on ITS machine, in a folder core removes
+				// with the terminal. Types nothing: the caller prompts with the path.
+				const put = await this.call<{ path: string }>(
+					'terminal.put',
+					{ terminal: target, name: params.name, data: params.data },
+					timeoutMs
+				);
+				return { path: put.path } as T;
+			}
 			case 'agent.prompt': {
 				// No `force` at first: typing into a blocked agent can answer its
 				// dialog (a permission "Yes"). Core refuses like the TUI did, and the

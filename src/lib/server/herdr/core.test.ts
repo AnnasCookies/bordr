@@ -763,6 +763,15 @@ describe('CoreClient over a socket', () => {
 		calls.length = 0;
 		await client.request('pane.send_keys', { pane_id: 't2', keys: ['enter'] }).catch(() => {});
 		expect(calls[0]).toMatchObject({ method: 'terminal.keys', params: { terminal: 'mac/t2' } });
+		// A file for that terminal is put on ITS machine, not left on this one.
+		calls.length = 0;
+		await client
+			.request('pane.put_file', { pane_id: 't2', name: 'a.png', data: 'AA==' })
+			.catch(() => {});
+		expect(calls[0]).toMatchObject({
+			method: 'terminal.put',
+			params: { terminal: 'mac/t2', name: 'a.png', data: 'AA==' }
+		});
 	});
 
 	it("marks another machine's terminal seen on that machine, only ever raising it", async () => {
