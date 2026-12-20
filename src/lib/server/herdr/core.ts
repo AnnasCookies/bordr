@@ -510,13 +510,11 @@ export class CoreClient extends HerdrClient {
 		const kind = agentKind(t);
 		const pid = t.foreground?.pid;
 		const thread = kind === 'codex' ? codexThread(t) : '';
-		const session =
-			thread ||
-			(kind && pid
-				? this.prefix
-					? (this.remoteSessions.get(pid)?.value ?? '')
-					: sessionForProcess(kind, pid)
-				: '');
+		// Here the process's own open rollout is exact and free. The thread id
+		// is for when it is closed, and for another machine, which has no /proc.
+		const session = this.prefix
+			? thread || (kind && pid ? (this.remoteSessions.get(pid)?.value ?? '') : '')
+			: (kind && pid ? sessionForProcess(kind, pid) : '') || thread;
 		return {
 			pane_id: t.address,
 			workspace_id: space,

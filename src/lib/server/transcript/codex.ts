@@ -233,7 +233,6 @@ export const codexAdapter: Adapter = {
 		const messages: Message[] = [];
 		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
 		const questions = new Map<string, Message>();
-		let imageBudget = MAX_IMAGE_CHARS;
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -264,9 +263,8 @@ export const codexAdapter: Adapter = {
 					for (const part of payload.content) {
 						if (part?.type === 'input_image') {
 							const src = part.image_url;
-							if (typeof src === 'string' && src.length <= imageBudget && INLINE_IMAGE.test(src)) {
+							if (typeof src === 'string' && INLINE_IMAGE.test(src)) {
 								blocks.push({ kind: 'image', src, caption: '' });
-								imageBudget -= src.length;
 							} else {
 								blocks.push({ kind: 'text', text: '[Image unavailable]' });
 							}
@@ -338,6 +336,24 @@ export const codexAdapter: Adapter = {
 				last.blocks.push(tool);
 				last.tools.push({ name, summary });
 			}
+		}
+		// The image budget goes to the newest pictures: paging back through
+		// history must not turn the photo just sent into a placeholder.
+		let imageBudget = MAX_IMAGE_CHARS;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const m = messages[i];
+			if (!m.blocks?.some((b) => b.kind === 'image')) continue;
+			let dropped = false;
+			const blocks = m.blocks.map((b): Block => {
+				if (b.kind !== 'image') return b;
+				if (b.src.length <= imageBudget) {
+					imageBudget -= b.src.length;
+					return b;
+				}
+				dropped = true;
+				return { kind: 'text', text: '[Image unavailable]' };
+			});
+			if (dropped) messages[i] = { ...m, ...fromBlocks(m.role, blocks, m.ask, m.at) };
 		}
 		return messages;
 	}

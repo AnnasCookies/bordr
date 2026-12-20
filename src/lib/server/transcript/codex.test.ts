@@ -266,6 +266,12 @@ describe('Codex images and answers', () => {
 			{ kind: 'text', text: 'caption' }
 		]);
 	});
+	it('spends the image budget on the newest pictures', () => {
+		const big = (fill: string) => `data:image/png;base64,${fill.repeat(4_000_000)}`;
+		const [older, newer] = parse(user(image(big('A'))), user(image(big('B'))));
+		expect(older?.text).toContain('Image unavailable');
+		expect(newer?.blocks).toMatchObject([{ kind: 'image', src: big('B') }]);
+	});
 	it('shows a placeholder for unavailable images without loading external URLs', () => {
 		const [m] = parse(user(image('https://example.org/picture.png')));
 		expect(m?.text).toContain('Image unavailable');

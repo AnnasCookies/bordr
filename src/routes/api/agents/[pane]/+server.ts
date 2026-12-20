@@ -116,7 +116,10 @@ async function conversationWindow(
 		messages.filter((m) => m.role === 'user').length < 3
 	) {
 		const wider = await read(3 * DEFAULT_TAIL_BYTES).catch(() => null);
-		if (wider) return { ...wider, messages: adapter.parse(wider.text) };
+		// The first read can already reach further back than asked (the tail
+		// reader grows until it has whole lines), so keep whichever holds more.
+		if (wider && wider.text.length > first.text.length)
+			return { ...wider, messages: adapter.parse(wider.text) };
 	}
 	return { ...first, messages };
 }
