@@ -634,9 +634,11 @@ export class CoreClient extends HerdrClient {
 					throw new HerdrRequestError('not_found', 'Workspace no longer available');
 				}
 				const cwd = pane?.foreground?.cwd || pane?.cwd || space?.folder;
-				const label = other
-					? 'sp' + randomBytes(16).toString('hex')
-					: String(id).slice(String(id).lastIndexOf('/') + 1);
+				// Not placed yet, but already started for a space: stay with it.
+				const wanted = other
+					? pane.labels?.['herdr.space'] || 'sp' + randomBytes(16).toString('hex')
+					: String(id);
+				const label = wanted.slice(wanted.lastIndexOf('/') + 1);
 				const pane_id = await this.runInSpace(label, cwd);
 				return { root_pane: { pane_id } } as T;
 			}

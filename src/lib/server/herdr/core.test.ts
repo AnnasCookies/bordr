@@ -800,6 +800,42 @@ describe('CoreClient over a socket', () => {
 		}
 	});
 
+	/** Run `tab.create` with extra terminals listed, and return what was run for it. */
+	async function createdWith(extra: CoreTerminal[], params: Record<string, unknown>) {
+		terminals.push(...extra);
+		try {
+			calls.length = 0;
+			await new CoreClient(path).request('tab.create', params);
+			return calls.find((c) => c.method === 'terminal.run')?.params;
+		} finally {
+			terminals.splice(terminals.length - extra.length, extra.length);
+		}
+	}
+
+	it('opens the shell in the folder of the pane asked for, not the first in the space', async () => {
+		const second = claude({
+			address: 't5',
+			parent: 't1',
+			foreground: { name: 'bash', argv: ['bash'], cwd: '/home/u/second' }
+		});
+		expect(await createdWith([second], { workspace_id: 'sp1', pane_id: 't5' })).toMatchObject({
+			cwd: '/home/u/second',
+			labels: { 'herdr.space': 'sp1' }
+		});
+	});
+
+	it('gives a shell opened from an unplaced pane under Other a space of its own', async () => {
+		const run = await createdWith([], { workspace_id: 'core-other', pane_id: 't3' });
+		expect((run?.labels as Record<string, string>)['herdr.space']).toMatch(/^sp[0-9a-f]{32}$/);
+	});
+
+	it('stays with the space an unplaced pane was already started for', async () => {
+		const started = claude({ address: 't6', labels: { 'herdr.space': 'sp1' } });
+		expect(
+			await createdWith([started], { workspace_id: 'core-other', pane_id: 't6' })
+		).toMatchObject({ labels: { 'herdr.space': 'sp1' } });
+	});
+
 	it('starts codex without its daemon, so its work stays in the terminal', async () => {
 		const client = new CoreClient(path);
 		calls.length = 0;
