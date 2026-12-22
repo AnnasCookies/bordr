@@ -318,11 +318,13 @@
 		const host = shell;
 		if (!host) return;
 		event.preventDefault();
-		const box = host.getBoundingClientRect();
+		const height = host.getBoundingClientRect().height;
+		// The find box, and the drawer's header, sit above the section being sized.
+		const top = handle.previousElementSibling?.getBoundingClientRect().top ?? 0;
 
 		followPointer(handle, event.pointerId, {
 			move: (at) => {
-				dragSplit = clamp((at.clientY - box.top) / box.height);
+				dragSplit = clamp((at.clientY - top) / height);
 			},
 			end: () => {
 				if (dragSplit !== null) prefs.set('sidebarSplit', dragSplit);

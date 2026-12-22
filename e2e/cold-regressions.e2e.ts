@@ -1916,9 +1916,12 @@ test('the home find box keeps a pending share, and leaves an IME Enter alone', a
 	await expect(box).toHaveValue('Fixture b');
 	expect(new URL(page.url()).pathname).toBe('/');
 
+	// The pane takes the share and then drops it from the URL, so the request is
+	// the proof it arrived: sampling the query in between is a race.
+	const claimed = page.waitForRequest('**/api/uploads/one.png');
 	await box.press('Enter');
-	await expect.poll(() => new URL(page.url()).pathname).toBe('/a/b');
-	expect(new URL(page.url()).search).toBe(share);
+	await claimed;
+	await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe('/a/b');
 });
 
 test('Core keeps New tab reachable on a narrow phone, and says when it could not open one', async ({
@@ -1941,4 +1944,22 @@ test('Core keeps New tab reachable on a narrow phone, and says when it could not
 	await expect(page.getByText(/Couldn’t open a new tab/)).toBeVisible();
 	await add.click();
 	await expect(page).toHaveURL(/\/a\/b$/);
+});
+
+test('the machines divider follows the pointer with the find box above it', async ({ page }) => {
+	await fixture(page);
+	await openPane(page);
+	const handle = page.getByRole('button', { name: /Resize the machines section/ });
+	const centre = async () => {
+		const box = (await handle.boundingBox())!;
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	};
+	const start = await centre();
+	await page.mouse.move(start.x, start.y);
+	await page.mouse.down();
+	for (const y of [start.y + 60, start.y + 50]) {
+		await page.mouse.move(start.x, y);
+		await expect.poll(async () => Math.abs((await centre()).y - y)).toBeLessThan(5);
+	}
+	await page.mouse.up();
 });
