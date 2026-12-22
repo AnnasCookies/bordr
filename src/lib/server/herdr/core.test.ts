@@ -628,9 +628,11 @@ describe('CoreClient over a socket', () => {
 										? {}
 										: msg.method === 'terminal.run'
 											? { address: msg.params.on ? 'mac/t9' : 't9' }
-											: msg.method === 'hello'
-												? { generation: 1, version: '0.1.17', core: { name: 'box' } }
-												: undefined;
+											: msg.method === 'terminal.put'
+												? { path: '/remote/a.png', bytes: 1 }
+												: msg.method === 'hello'
+													? { generation: 1, version: '0.1.17', core: { name: 'box' } }
+													: undefined;
 					if (msg.method === 'terminal.send') {
 						// Core types past a block only when told to.
 						const { terminal, force } = msg.params;
@@ -763,6 +765,15 @@ describe('CoreClient over a socket', () => {
 		calls.length = 0;
 		await client.request('pane.send_keys', { pane_id: 't2', keys: ['enter'] }).catch(() => {});
 		expect(calls[0]).toMatchObject({ method: 'terminal.keys', params: { terminal: 'mac/t2' } });
+		// A file for that terminal is put on ITS machine, not left on this one.
+		calls.length = 0;
+		expect(
+			await client.request('pane.put_file', { pane_id: 't2', name: 'a.png', data: 'AA==' })
+		).toEqual({ path: '/remote/a.png' });
+		expect(calls[0]).toMatchObject({
+			method: 'terminal.put',
+			params: { terminal: 'mac/t2', name: 'a.png', data: 'AA==' }
+		});
 	});
 
 	it("marks another machine's terminal seen on that machine, only ever raising it", async () => {

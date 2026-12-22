@@ -739,6 +739,41 @@ export async function promptAgent(
 	}
 }
 
+/** herdr-core's cap on one `terminal.put`. */
+export const MAX_REMOTE_FILE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Copy a file to the machine a pane runs on, and say where it landed there.
+ * Null for a pane on this host, which reads bordr's own disk.
+ *
+ * An upload used to be spooled here and its path handed to the agent
+ * whatever machine that agent was on, so a session on another machine was
+ * told to read a file that only existed on this one.
+ */
+export async function putFile(
+	address: string,
+	name: string,
+	bytes: Buffer,
+	expectedScope?: string
+): Promise<string | null> {
+	const { machineId, paneId } = parsePane(address);
+	if (!machineId) return null;
+	const herdr = await clientFor(machineId, expectedScope);
+	if (!(herdr instanceof CoreClient)) {
+		throw new HerdrRequestError(
+			'unsupported',
+			'files can only be sent to a machine running herdr-core'
+		);
+	}
+	const put = await herdr.request<{ path?: unknown }>(
+		'pane.put_file',
+		{ pane_id: paneId, name, data: bytes.toString('base64') },
+		// Megabytes over a relayed link, not a keystroke.
+		60_000
+	);
+	return typeof put.path === 'string' && put.path ? put.path : null;
+}
+
 /**
  * Send keys to a pane, wherever it lives.
  *

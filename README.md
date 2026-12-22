@@ -469,8 +469,10 @@ traversal- and symlink-proofed to its configured roots and refuses dotfiles at
 the resolver, so `.env` cannot be listed or fetched; the keypad endpoint
 accepts only inert navigation keys. Upload ingress accepts any file type within
 the size limit; same-origin download egress permits only verified raster images.
-Attachments are host-local/shared-storage paths: a remote pane must already
-share those paths. Bordr does not transfer files to a remote machine.
+Attachments for a pane on this host are stored in bordr's data directory (15 MB
+each). For a pane on another machine they are copied there through herdr-core
+(at most 8 MB each), into a folder core removes with the terminal. A machine
+that is not running herdr-core cannot be sent files, even if it shares storage.
 If you ever expose bordr beyond your tailnet, add real authentication first.
 
 ## Development
