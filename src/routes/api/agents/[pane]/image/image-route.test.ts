@@ -1,8 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const { promptAgent, putFile, writeFile } = vi.hoisted(() => ({
+const { mkdirSync, promptAgent, putFile, readdirSync, writeFile } = vi.hoisted(() => ({
+	mkdirSync: vi.fn(),
 	promptAgent: vi.fn(),
 	putFile: vi.fn(),
+	readdirSync: vi.fn(() => []),
 	writeFile: vi.fn()
 }));
 class HerdrRequestError extends Error {}
@@ -16,8 +18,8 @@ vi.mock('#lib/server/herdr/index.js', () => ({
 vi.mock('node:fs/promises', () => ({ unlink: vi.fn(async () => undefined), writeFile }));
 vi.mock('node:fs', async (original) => ({
 	...(await original<typeof import('node:fs')>()),
-	mkdirSync: vi.fn(),
-	readdirSync: vi.fn(() => [])
+	mkdirSync,
+	readdirSync
 }));
 
 const post = async (pane: string, file: File) => {
@@ -48,7 +50,16 @@ it('sends a file for another machine there, and prompts with the path it landed 
 it('keeps a local file on this disk', async () => {
 	await post('t1', shot());
 	expect(putFile).not.toHaveBeenCalled();
+	expect(mkdirSync).toHaveBeenCalledTimes(1);
+	expect(readdirSync).toHaveBeenCalledTimes(1);
 	expect(writeFile).toHaveBeenCalledTimes(1);
+});
+
+it('does not create or prune the local upload spool for a remote pane', async () => {
+	putFile.mockResolvedValueOnce('/remote/shot.png');
+	await post('mac~t1', shot());
+	expect(mkdirSync).not.toHaveBeenCalled();
+	expect(readdirSync).not.toHaveBeenCalled();
 });
 
 it('refuses a file over the remote cap with its own message, not a 413', async () => {

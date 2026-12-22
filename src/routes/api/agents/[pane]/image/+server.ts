@@ -90,8 +90,10 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	const scope = typeof agent.bordr_read_scope === 'string' ? agent.bordr_read_scope : undefined;
 
 	const paths: string[] = [];
-	mkdirSync(UPLOADS, { recursive: true, mode: 0o700 });
-	pruneOldUploads();
+	if (!remote) {
+		mkdirSync(UPLOADS, { recursive: true, mode: 0o700 });
+		pruneOldUploads();
+	}
 	for (const file of files) {
 		const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		const name = storedName(file, stamp);
