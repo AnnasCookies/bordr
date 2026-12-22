@@ -203,8 +203,12 @@ running, bordr stays on the TUI and says so in its log; set
 `HERDR_BACKEND=core` to choose core. (On Linux, `hc server status` starts an
 empty core, which should not take bordr off a working session.)
 Core has no panes or workspaces of its own: bordr
-shows herdr-app's spaces and tabs from core, and leaves out what only
-herdr-app can do: rename, focus, split, swap, zoom, new tabs and worktrees.
+shows herdr-app's spaces and tabs from core. Use **+** to open a shell in a
+new tab. The new shell is listed under "Other" until herdr-app places it in its
+space, so on a machine with no herdr-app window it stays there; pressing **+**
+on it again still uses the space it was started for. A pane under Other that
+was started for no space gets a new one. Rename, focus, split, swap, zoom and
+worktrees still need herdr-app.
 Agents bordr starts get a terminal of their own, listed under "Other" until
 herdr-app places them. Machines core links (`hc machine add`) show up as
 bordr machines, reached through core rather than bordr's own ssh forward,
