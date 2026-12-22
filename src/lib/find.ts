@@ -1,4 +1,4 @@
-import { agentTitle, STATUS_ORDER } from '#lib/grouping.js';
+import { agentTitle, familyStatus, STATUS_ORDER } from '#lib/grouping.js';
 import { tabName } from '#lib/tab-label.js';
 import type { AgentSummary, WorkspaceNode } from '#lib/types.js';
 
@@ -16,6 +16,8 @@ export interface Found {
 	/** Where the row goes: the pane itself, or a space's first agent. */
 	paneId: string;
 	title: string;
+	/** The pane's own name, which the title need not carry. */
+	name?: string;
 	/** Machine, space and tab, for telling two same-named rows apart. */
 	where: string;
 	/** Harness kind, or '' for a space or a shell. */
@@ -46,7 +48,13 @@ export function findable(workspaces: WorkspaceNode[], agents: AgentSummary[]): F
 				// The most pressing state in it, live where the stream has one.
 				status:
 					STATUS_ORDER.find((s) =>
-						all.some((p) => (live.get(p.paneId)?.status ?? p.status) === s)
+						all.some(
+							(p) =>
+								familyStatus({
+									status: live.get(p.paneId)?.status ?? p.status,
+									parentPaneId: p.parentPaneId
+								}) === s
+						)
 					) ?? 'idle',
 				text: text(space, w.machine, w.branch, w.worktree?.repoName, 'space')
 			});
@@ -62,19 +70,26 @@ export function findable(workspaces: WorkspaceNode[], agents: AgentSummary[]): F
 					kind: p.hasAgent ? 'agent' : 'terminal',
 					paneId: p.paneId,
 					title,
+					name: p.name,
 					where: [w.machine, space, tab].filter(Boolean).join(' · '),
 					agent: p.agent,
-					status: a?.status ?? p.status,
+					status: familyStatus({
+						status: a?.status ?? p.status,
+						parentPaneId: p.parentPaneId
+					}),
 					text: text(
 						title,
 						p.title,
 						p.name,
 						p.agent,
 						p.cwd,
+						// Where the agent was started; `p.cwd` is where it is now.
+						a?.cwd,
 						tab,
 						space,
 						w.machine,
 						a?.preview,
+						...(a?.statusRows ?? []),
 						a?.branch,
 						p.hasAgent ? 'agent' : 'terminal shell'
 					)
@@ -89,7 +104,10 @@ export function findable(workspaces: WorkspaceNode[], agents: AgentSummary[]): F
 export function find(rows: Found[], query: string, limit = 40): Found[] {
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 	if (words.length === 0) return [];
-	const named = (row: Found) => words.every((w) => row.title.toLowerCase().includes(w));
+	const named = (row: Found) => {
+		const names = text(row.title, row.name);
+		return words.every((w) => names.includes(w));
+	};
 	return rows
 		.filter((row) => words.every((w) => row.text.includes(w)))
 		.sort((a, b) => Number(named(b)) - Number(named(a)))

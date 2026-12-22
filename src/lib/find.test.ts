@@ -90,4 +90,44 @@ describe('find', () => {
 		const own = findable(tree, [{ ...live[0], branch: 'fix-two' }] as AgentSummary[]);
 		expect(find(own, 'fix-two').map((r) => r.paneId)).toEqual(['w1:p1']);
 	});
+
+	it('finds an agent by its live footer lines and its own folder', () => {
+		const seen = findable(tree, [
+			{ ...live[0], cwd: '/home/dev/worktree-nine', statusRows: ['opus-9 · 40% context'] }
+		] as AgentSummary[]);
+		expect(find(seen, 'opus-9').map((r) => r.paneId)).toEqual(['w1:p1']);
+		expect(find(seen, 'worktree-nine').map((r) => r.paneId)).toEqual(['w1:p1']);
+	});
+
+	it("ranks a match in the pane's own name with a match in its title", () => {
+		const named = findable(
+			[
+				space({}, [
+					pane({ paneId: 'folder', name: 'logs', cwd: '/home/dev/review' }),
+					pane({ paneId: 'own', agent: 'claude', hasAgent: true, name: 'review', title: 'build' })
+				])
+			],
+			[]
+		);
+		expect(find(named, 'review', 1).map((r) => r.paneId)).toEqual(['own']);
+	});
+
+	it('does not call a space or a row done for a finished sub-agent', () => {
+		const family = findable(
+			[
+				space({}, [
+					pane({ paneId: 'boss', agent: 'claude', hasAgent: true, status: 'idle' }),
+					pane({
+						paneId: 'kid',
+						agent: 'claude',
+						hasAgent: true,
+						status: 'done',
+						parentPaneId: 'boss'
+					})
+				])
+			],
+			[]
+		);
+		expect(family.map((r) => r.status)).toEqual(['idle', 'idle', 'idle']);
+	});
 });
