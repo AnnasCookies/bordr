@@ -1,5 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { clientFor, HerdrRequestError } from '#lib/server/herdr/index.js';
+import { CoreClient } from '#lib/server/herdr/core.js';
 import { formatPane, parsePane } from '#lib/server/herdr/address.js';
 import type { RequestHandler } from './$types';
 
@@ -10,8 +11,11 @@ import type { RequestHandler } from './$types';
  * so there is nothing to poll for: the response carries where to go.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const { workspaceId } = (await request.json()) as { workspaceId?: string };
-	if (!workspaceId) throw error(400, 'workspaceId is required');
+	const { workspaceId, paneId } = (await request.json()) as {
+		workspaceId?: string;
+		paneId?: string;
+	};
+	if (typeof workspaceId !== 'string' || !workspaceId) throw error(400, 'workspaceId is required');
 
 	// The workspace address carries its machine, so a tab opens on the host
 	// the workspace actually lives on rather than always on this one.
@@ -20,7 +24,12 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		const herdr = await clientFor(machineId);
 		const created = await herdr.request<{ root_pane?: { pane_id?: string } }>('tab.create', {
-			workspace_id: bare
+			workspace_id: bare,
+			...(herdr instanceof CoreClient &&
+			typeof paneId === 'string' &&
+			parsePane(paneId).machineId === machineId
+				? { pane_id: parsePane(paneId).paneId }
+				: {})
 		});
 		const pane = created.root_pane?.pane_id;
 		if (!pane) throw error(500, 'tab.create returned no pane');

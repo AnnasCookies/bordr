@@ -153,6 +153,11 @@ async function fixture(
 				onerror = null;
 				constructor() {
 					super();
+					window.addEventListener('fixture-core', () =>
+						this.dispatchEvent(
+							new MessageEvent('compat', { data: JSON.stringify({ backend: 'core', level: 'ok' }) })
+						)
+					);
 					window.addEventListener('fixture-agents', (event) =>
 						this.dispatchEvent(
 							new MessageEvent('agents', { data: JSON.stringify((event as CustomEvent).detail) })
@@ -1914,4 +1919,26 @@ test('the home find box keeps a pending share, and leaves an IME Enter alone', a
 	await box.press('Enter');
 	await expect.poll(() => new URL(page.url()).pathname).toBe('/a/b');
 	expect(new URL(page.url()).search).toBe(share);
+});
+
+test('Core keeps New tab reachable on a narrow phone, and says when it could not open one', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 640 });
+	await fixture(page, { tabStrip: 'always' });
+	let calls = 0;
+	await page.route('**/api/tabs', (route) => {
+		expect(route.request().postDataJSON()).toEqual({ workspaceId: 'w', paneId: 'a' });
+		return ++calls === 1
+			? route.fulfill({ status: 409, json: {} })
+			: route.fulfill({ json: { paneId: 'b' } });
+	});
+	await openPane(page);
+	await page.evaluate(() => window.dispatchEvent(new Event('fixture-core')));
+	const add = page.getByRole('button', { name: 'New tab in Fixture' });
+	await expect(add).toBeInViewport({ ratio: 1 });
+	await add.click();
+	await expect(page.getByText(/Couldn’t open a new tab/)).toBeVisible();
+	await add.click();
+	await expect(page).toHaveURL(/\/a\/b$/);
 });
