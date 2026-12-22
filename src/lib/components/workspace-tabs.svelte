@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { panesStore } from '#lib/panes.svelte.js';
 	import { track } from '#lib/pending.svelte.js';
-	import { agentStore } from '#lib/agents.svelte.js';
 	import Icon from './icon.svelte';
 	import Spinner from './spinner.svelte';
 	import { goto } from '$app/navigation';
@@ -156,33 +155,34 @@
 	 * pane, so there is nothing to wait for or poll.
 	 */
 	let creating = $state(false);
-	/** herdr-core has no tabs of its own to make: they are herdr-app's. */
-	const canCreate = $derived(agentStore.compat?.backend !== 'core' || current.includes('~'));
+	let failedWorkspace = $state('');
 
 	async function newTab() {
 		const target = workspace;
 		if (!target || creating) return;
 		creating = true;
+		failedWorkspace = '';
 		try {
 			const res = await track(() =>
 				fetch('/api/tabs', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ workspaceId: target.workspaceId })
+					body: JSON.stringify({ workspaceId: target.workspaceId, paneId: current })
 				})
 			);
-			if (!res.ok) return;
+			if (!res.ok) throw new Error('Tab creation failed');
 			const { paneId } = await res.json();
-			await panesStore.refresh();
+			if (!paneId) throw new Error('Missing pane');
+			await panesStore.refresh().catch(() => undefined);
 			// A new tab is a sideways move, like the tab strip it came from.
-			if (paneId && onselect) onselect(paneId);
-			else if (paneId) {
+			if (onselect) onselect(paneId);
+			else {
 				await goto(resolve('/a/[pane]', { pane: paneId }), {
 					replace: replacesHistory(prefs.value.backTo, page.url.pathname)
 				});
 			}
 		} catch {
-			// The bar keeps working; a failed create just leaves you where you were.
+			failedWorkspace = target.workspaceId;
 		} finally {
 			creating = false;
 		}
@@ -260,25 +260,29 @@
 			{/each}
 		</div>
 
-		{#if canCreate}
-			<button
-				type="button"
-				class="flex shrink-0 items-center justify-center self-center rounded-lg p-1.5 text-working transition-colors hover:bg-chip disabled:opacity-40"
-				aria-label="New tab in {workspace?.label || 'this workspace'}"
-				title="New tab"
-				disabled={creating}
-				onclick={newTab}
-				>{#if creating}<Spinner size={15} label="Making a tab" />{:else}<Icon
-						name="plus"
-						size={15}
-					/>{/if}</button
-			>
-		{/if}
+		<button
+			type="button"
+			class="flex shrink-0 items-center justify-center self-center rounded-lg p-1.5 text-working transition-colors hover:bg-chip disabled:opacity-40"
+			aria-label="New tab in {workspace?.label || 'this workspace'}"
+			title="New tab"
+			disabled={creating}
+			onclick={newTab}
+			>{#if creating}<Spinner size={15} label="Making a tab" />{:else}<Icon
+					name="plus"
+					size={15}
+				/>{/if}</button
+		>
 		<!-- herdr parks the host at the right end of the tab bar; blank means this one. -->
-		<span class="shrink-0 self-center font-mono text-[10.5px] text-faint"
+		<span class="max-w-[30%] self-center truncate font-mono text-[10.5px] text-faint"
 			>{workspace?.machine || 'local'}</span
 		>
 	</div>
+
+	{#if failedWorkspace === workspace.workspaceId}
+		<p role="alert" class="px-2 py-1 text-sm text-ink">
+			Couldn’t open a new tab. Check the workspace and try again.
+		</p>
+	{/if}
 
 	<!--
 		The panes inside the open tab. A tab is one or more panes split
