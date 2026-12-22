@@ -1,3 +1,4 @@
+import { error } from '@sveltejs/kit';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const { mkdirSync, promptAgent, putFile, readdirSync, writeFile } = vi.hoisted(() => ({
@@ -82,9 +83,43 @@ it('gives the remote 8 MB reason even above the local 15 MB cap, while local pan
 });
 
 it('prompts nothing when the file could not be sent', async () => {
-	putFile.mockRejectedValueOnce(new HerdrRequestError('no such terminal'));
-	await expect(post('mac~t1', shot())).rejects.toMatchObject({ status: 409 });
-	putFile.mockResolvedValueOnce(null);
-	await expect(post('mac~t1', shot())).rejects.toMatchObject({ status: 409 });
-	expect(promptAgent).not.toHaveBeenCalled();
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		putFile.mockRejectedValueOnce(new HerdrRequestError('no such terminal'));
+		await expect(post('mac~t1', shot())).rejects.toMatchObject({ status: 409 });
+		putFile.mockResolvedValueOnce(null);
+		await expect(post('mac~t1', shot())).rejects.toMatchObject({ status: 409 });
+		expect(promptAgent).not.toHaveBeenCalled();
+	} finally {
+		log.mockRestore();
+	}
+});
+
+it('turns a transfer timeout or hang-up into 409 with the reason and logs it', async () => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		const timeout = new Error('herdr-core request timed out: terminal.put');
+		putFile.mockRejectedValueOnce(timeout);
+		await expect(post('mac~t1', shot())).rejects.toMatchObject({
+			status: 409,
+			body: {
+				message:
+					'could not send the file to that machine: herdr-core request timed out: terminal.put'
+			}
+		});
+		expect(log).toHaveBeenCalledWith('bordr: sending a file to another machine failed:', timeout);
+		log.mockClear();
+
+		putFile.mockImplementationOnce(async () => {
+			throw error(409, 'the pane target changed before input could be sent');
+		});
+		await expect(post('mac~t1', shot())).rejects.toMatchObject({
+			status: 409,
+			body: { message: 'the pane target changed before input could be sent' }
+		});
+		expect(log).not.toHaveBeenCalled();
+		expect(promptAgent).not.toHaveBeenCalled();
+	} finally {
+		log.mockRestore();
+	}
 });

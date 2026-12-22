@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { error, json } from '@sveltejs/kit';
+import { error, isHttpError, json } from '@sveltejs/kit';
 import {
 	HerdrRequestError,
 	MAX_REMOTE_FILE_BYTES,
@@ -107,9 +107,12 @@ export const POST: RequestHandler = async ({ params, request }) => {
 				if (!landed) throw error(409, 'could not send the file to that machine');
 				paths.push(landed);
 			} catch (e) {
-				if (e instanceof HerdrRequestError)
-					throw error(409, `could not send the file to that machine: ${e.message}`);
-				throw e;
+				if (isHttpError(e)) throw e;
+				console.error('bordr: sending a file to another machine failed:', e);
+				throw error(
+					409,
+					`could not send the file to that machine: ${e instanceof Error ? e.message : String(e)}`
+				);
 			}
 			continue;
 		}
