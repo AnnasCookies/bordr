@@ -559,6 +559,16 @@ export class CoreClient extends HerdrClient {
 	}
 
 	/**
+	 * Whether core itself would refuse to type here: `blocked`, less a lapsed
+	 * sign-in (`auth`), which is no dialog for Enter to answer. Not `isBlocked`:
+	 * that counts `error` too, where the turn has ended and the input is free.
+	 */
+	async blocksEnter(address: string): Promise<boolean> {
+		const { status } = await this.terminal(this.prefix + address);
+		return status?.state === 'blocked' && status.kind !== 'auth';
+	}
+
+	/**
 	 * Share "a person looked at it" with herdr-app and other clients
 	 * (herdr-app docs/labels.md): write `herdr.seen=<turn>`, only ever raising it.
 	 */

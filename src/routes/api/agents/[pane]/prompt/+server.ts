@@ -22,11 +22,13 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	} catch (e) {
 		if (e instanceof HerdrRequestError) throw error(409, e.message);
 		// Core holds a send while the terminal has a half-typed line, so a
-		// timeout on the send itself is "not confirmed", not "lost".
+		// timeout on the send itself is "not confirmed", not "lost". A `!`
+		// command left without its Enter says so in its own words.
 		if (e instanceof SendNotConfirmedError)
 			throw error(
 				504,
-				'Not confirmed yet: herdr is holding it, often for a half-typed line in that terminal. It may still arrive, so check before sending again.'
+				e.userMessage ??
+					'Not confirmed yet: herdr is holding it, often for a half-typed line in that terminal. It may still arrive, so check before sending again.'
 			);
 		throw e;
 	}
