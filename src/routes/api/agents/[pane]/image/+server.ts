@@ -65,20 +65,22 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	if (files.length > MAX_ATTACH_FILES) {
 		throw error(400, `at most ${MAX_ATTACH_FILES} files per message`);
 	}
-	for (const file of files) {
-		if (file.size > MAX_ATTACH_BYTES) {
-			throw error(413, `${file.name || 'that file'} is too large (15MB cap)`);
-		}
-	}
 	const remote = isRemote(params.pane);
 	if (remote) {
 		const big = files.find((file) => file.size > MAX_REMOTE_FILE_BYTES);
-		// Not 413: the page reads that as the server's own body limit.
+		// Checked before the local 15 MB cap so a 16 MiB remote upload gets
+		// this 8 MB reason rather than 413 (which the page reads as the
+		// server's own body limit).
 		if (big)
 			throw error(
 				400,
 				`${big.name || 'that file'} is over 8 MB, the most herdr can send to another machine`
 			);
+	}
+	for (const file of files) {
+		if (file.size > MAX_ATTACH_BYTES) {
+			throw error(413, `${file.name || 'that file'} is too large (15MB cap)`);
+		}
 	}
 	// Check the pane BEFORE spooling: a closed pane must not leave bytes on disk.
 	const agent = await rawAgent(params.pane);

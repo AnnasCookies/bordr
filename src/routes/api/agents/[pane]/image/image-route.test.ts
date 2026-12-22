@@ -59,6 +59,17 @@ it('refuses a file over the remote cap with its own message, not a 413', async (
 	expect(putFile).not.toHaveBeenCalled();
 });
 
+it('gives the remote 8 MB reason even above the local 15 MB cap, while local panes still get 413', async () => {
+	await expect(post('mac~t1', shot(16 * 1024 * 1024))).rejects.toMatchObject({
+		status: 400,
+		body: { message: expect.stringMatching(/over 8 MB/) }
+	});
+	expect(putFile).not.toHaveBeenCalled();
+
+	await expect(post('t1', shot(16 * 1024 * 1024))).rejects.toMatchObject({ status: 413 });
+	expect(writeFile).not.toHaveBeenCalled();
+});
+
 it('prompts nothing when the file could not be sent', async () => {
 	putFile.mockRejectedValueOnce(new HerdrRequestError('no such terminal'));
 	await expect(post('mac~t1', shot())).rejects.toMatchObject({ status: 409 });
