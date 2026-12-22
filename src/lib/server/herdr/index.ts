@@ -699,10 +699,14 @@ export async function promptAgent(
 			// again, it would be typed twice and Enter would run both, joined.
 			try {
 				await new Promise((r) => setTimeout(r, 300));
-				// A dialog that opened in that pause would take the Enter as its answer.
-				await refuseOpenDialog(address, expectedScope);
-				// Typed keys skip core's own blocked check, which is what covers a
-				// dialog the screen read cannot make out.
+				// A dialog that opened in that pause would take the Enter as its
+				// answer. Stricter than `dialogOnScreen`, and an unreadable screen
+				// stops it too: this Enter is a raw key that skips core's own
+				// blocked check, so a menu with no readable highlight, under which
+				// core reports idle, would take it. `parsePicker` needs a footer or
+				// a highlight, so a numbered list in a reply does not count.
+				const visible = await readVisible(address, expectedScope);
+				if (parsePicker(visible)) throw new Error('a dialog is open on screen');
 				if (await herdr.blocksEnter(paneId)) throw new Error('the terminal is blocked');
 				// Typed, not `pane.send_keys`: core holds a key press for seconds
 				// after typed text. A `\r` on its own, after a pause, is Enter.

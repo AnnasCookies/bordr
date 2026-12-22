@@ -552,13 +552,13 @@ export class CoreClient extends HerdrClient {
 	}
 
 	/**
-	 * `isBlocked`, less a lapsed sign-in (`auth`): that is no dialog for Enter
-	 * to answer, and Claude Code's input still takes a command.
+	 * Whether core itself would refuse to type here: `blocked`, less a lapsed
+	 * sign-in (`auth`), which is no dialog for Enter to answer. Not `isBlocked`:
+	 * that counts `error` too, where the turn has ended and the input is free.
 	 */
 	async blocksEnter(address: string): Promise<boolean> {
-		const terminal = await this.terminal(this.prefix + address);
-		if (terminal.status?.state === 'blocked' && terminal.status.kind === 'auth') return false;
-		return agentStatus(terminal) === 'blocked';
+		const { status } = await this.terminal(this.prefix + address);
+		return status?.state === 'blocked' && status.kind !== 'auth';
 	}
 
 	/**
