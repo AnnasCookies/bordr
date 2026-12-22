@@ -2375,6 +2375,8 @@
 		sendingIndex = index;
 		answeringPane = paneId;
 		uncertain = null;
+		// A failed attempt's "Nothing was sent" must not sit over one that goes out.
+		sendError = null;
 		let ok = false;
 
 		/**
@@ -2630,16 +2632,15 @@
 						return;
 					}
 					// Arrows finish first. Never confirm an index read before their POSTs.
-					// A read, not the answer: if it fails nothing has been sent.
-					const response = await fetch(`/api/agents/${encodeURIComponent(originPane)}`).catch(
-						() => null
-					);
-					if (!response) {
+					// A read, not the answer: however it fails (no reply, a refusal, a
+					// body cut short) nothing has been sent.
+					const fresh = await fetch(`/api/agents/${encodeURIComponent(originPane)}`)
+						.then((response) => (response.ok ? (response.json() as Promise<typeof detail>) : null))
+						.catch(() => null);
+					if (!fresh) {
 						if (valid()) sendError = 'Could not read the question again. Nothing was sent.';
 						return;
 					}
-					if (!response.ok || !valid()) return;
-					const fresh = (await response.json()) as typeof detail;
 					if (
 						!valid() ||
 						(fresh.readScope ?? '') !== originScope ||
@@ -2882,8 +2883,9 @@
 				// be sent twice.
 				if ((!sent || sent.status === 504) && optimistic) {
 					acknowledgePending(paneId, optimistic, { state: 'unconfirmed' });
-					// The warning sits with the live rows, which scrollback hides.
-					scrollback = null;
+					// The warning sits with the live rows, which scrollback hides. Another
+					// pane's scrollback is left as its reader has it.
+					if (detail.paneId === paneId) scrollback = null;
 				} else {
 					if (!sent) throw new TypeError('no answer');
 					if (!sent.ok) throw await failure(sent, 'send');
