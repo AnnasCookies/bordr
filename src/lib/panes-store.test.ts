@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+// Each test re-imports the store for fresh module state, and on a busy machine
+// that import alone has taken seconds: the default 5 s timed tests out.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Reply = { status: number; etag?: string; body?: unknown };
 
@@ -38,6 +42,11 @@ async function load() {
 /** Let resolved fetches run through to the store. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
+// Compile the module once here, so the per-test imports only re-run it.
+beforeAll(async () => {
+	await import('./panes.svelte');
+}, 60_000);
+
 beforeEach(() => {
 	vi.useFakeTimers();
 	replies = [];
@@ -46,6 +55,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	// A store a test left holding must not poll into the next test's fetches.
+	vi.clearAllTimers();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });

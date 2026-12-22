@@ -627,10 +627,12 @@ describe('CoreClient over a socket', () => {
 									: msg.method === 'terminal.label'
 										? {}
 										: msg.method === 'terminal.run'
-											? { address: 't9' }
-											: msg.method === 'hello'
-												? { generation: 1, version: '0.1.17', core: { name: 'box' } }
-												: undefined;
+											? { address: msg.params.on ? 'mac/t9' : 't9' }
+											: msg.method === 'terminal.put'
+												? { path: '/remote/a.png', bytes: 1 }
+												: msg.method === 'hello'
+													? { generation: 1, version: '0.1.17', core: { name: 'box' } }
+													: undefined;
 					if (msg.method === 'terminal.send') {
 						// Core types past a block only when told to.
 						const { terminal, force } = msg.params;
@@ -763,6 +765,15 @@ describe('CoreClient over a socket', () => {
 		calls.length = 0;
 		await client.request('pane.send_keys', { pane_id: 't2', keys: ['enter'] }).catch(() => {});
 		expect(calls[0]).toMatchObject({ method: 'terminal.keys', params: { terminal: 'mac/t2' } });
+		// A file for that terminal is put on ITS machine, not left on this one.
+		calls.length = 0;
+		expect(
+			await client.request('pane.put_file', { pane_id: 't2', name: 'a.png', data: 'AA==' })
+		).toEqual({ path: '/remote/a.png' });
+		expect(calls[0]).toMatchObject({
+			method: 'terminal.put',
+			params: { terminal: 'mac/t2', name: 'a.png', data: 'AA==' }
+		});
 	});
 
 	it("marks another machine's terminal seen on that machine, only ever raising it", async () => {
@@ -775,6 +786,65 @@ describe('CoreClient over a socket', () => {
 			terminal: 'mac/t2',
 			labels: { 'herdr.seen': '4' }
 		});
+	});
+
+	it('creates a shell tab in the requested space on the selected machine', async () => {
+		for (const machine of ['', 'mac']) {
+			const client = new CoreClient(path, undefined, '', machine);
+			calls.length = 0;
+			await expect(client.request('tab.create', { workspace_id: 'sp1' })).resolves.toEqual({
+				root_pane: { pane_id: 't9' }
+			});
+			expect(calls.filter((c) => c.method === 'terminal.run').map((c) => c.params)).toEqual([
+				{
+					...(machine ? { on: machine } : {}),
+					cwd: machine ? '/home/u' : '/home/u/repo',
+					no_parent: true,
+					labels: { 'herdr.space': 'sp1', 'herdr.seen': '0' }
+				}
+			]);
+			await expect(client.request('tab.create', { workspace_id: 'missing' })).rejects.toThrow();
+			await expect(
+				client.request('tab.create', { workspace_id: 'sp1', pane_id: 't404' })
+			).rejects.toThrow(/Pane no longer available/);
+			expect(calls.filter((c) => c.method === 'terminal.run')).toHaveLength(1);
+		}
+	});
+
+	/** Run `tab.create` with extra terminals listed, and return what was run for it. */
+	async function createdWith(extra: CoreTerminal[], params: Record<string, unknown>) {
+		terminals.push(...extra);
+		try {
+			calls.length = 0;
+			await new CoreClient(path).request('tab.create', params);
+			return calls.find((c) => c.method === 'terminal.run')?.params;
+		} finally {
+			terminals.splice(terminals.length - extra.length, extra.length);
+		}
+	}
+
+	it('opens the shell in the folder of the pane asked for, not the first in the space', async () => {
+		const second = claude({
+			address: 't5',
+			parent: 't1',
+			foreground: { name: 'bash', argv: ['bash'], cwd: '/home/u/second' }
+		});
+		expect(await createdWith([second], { workspace_id: 'sp1', pane_id: 't5' })).toMatchObject({
+			cwd: '/home/u/second',
+			labels: { 'herdr.space': 'sp1' }
+		});
+	});
+
+	it('gives a shell opened from an unplaced pane under Other a space of its own', async () => {
+		const run = await createdWith([], { workspace_id: 'core-other', pane_id: 't3' });
+		expect((run?.labels as Record<string, string>)['herdr.space']).toMatch(/^sp[0-9a-f]{32}$/);
+	});
+
+	it('stays with the space an unplaced pane was already started for', async () => {
+		const started = claude({ address: 't6', labels: { 'herdr.space': 'sp1' } });
+		expect(
+			await createdWith([started], { workspace_id: 'core-other', pane_id: 't6' })
+		).toMatchObject({ labels: { 'herdr.space': 'sp1' } });
 	});
 
 	it('starts codex without its daemon, so its work stays in the terminal', async () => {
