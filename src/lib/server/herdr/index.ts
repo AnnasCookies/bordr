@@ -703,7 +703,7 @@ export async function promptAgent(
 				await refuseOpenDialog(address, expectedScope);
 				// Typed keys skip core's own blocked check, which is what covers a
 				// dialog the screen read cannot make out.
-				if (await herdr.isBlocked(paneId)) throw new Error('the terminal is blocked');
+				if (await herdr.blocksEnter(paneId)) throw new Error('the terminal is blocked');
 				// Typed, not `pane.send_keys`: core holds a key press for seconds
 				// after typed text. A `\r` on its own, after a pause, is Enter.
 				await herdr.request('pane.send_text', { pane_id: paneId, text: '\r' });

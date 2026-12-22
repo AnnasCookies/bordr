@@ -552,6 +552,16 @@ export class CoreClient extends HerdrClient {
 	}
 
 	/**
+	 * `isBlocked`, less a lapsed sign-in (`auth`): that is no dialog for Enter
+	 * to answer, and Claude Code's input still takes a command.
+	 */
+	async blocksEnter(address: string): Promise<boolean> {
+		const terminal = await this.terminal(this.prefix + address);
+		if (terminal.status?.state === 'blocked' && terminal.status.kind === 'auth') return false;
+		return agentStatus(terminal) === 'blocked';
+	}
+
+	/**
 	 * Share "a person looked at it" with herdr-app and other clients
 	 * (herdr-app docs/labels.md): write `herdr.seen=<turn>`, only ever raising it.
 	 */

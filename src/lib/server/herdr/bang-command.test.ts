@@ -11,16 +11,20 @@ const DIALOG = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n';
 /** What has been typed, and what the terminal shows and reports once the command is in. */
 let typed: string[];
 let screenAfterText: string;
-let blocked: boolean;
+let status: { state: string; kind?: string };
 let enterFails: boolean;
 
 beforeEach(() => {
 	typed = [];
 	screenAfterText = '';
-	blocked = false;
+	status = { state: 'idle' };
 	enterFails = false;
 	vi.spyOn(CoreClient.prototype, 'machines').mockResolvedValue([]);
-	vi.spyOn(CoreClient.prototype, 'isBlocked').mockImplementation(async () => blocked);
+	// Stubbed beneath the blocked check, so the test runs its reading of the status.
+	vi.spyOn(
+		CoreClient.prototype as unknown as { terminal: () => Promise<unknown> },
+		'terminal'
+	).mockImplementation(async () => ({ status }));
 	vi.spyOn(CoreClient.prototype, 'request').mockImplementation(
 		async <T>(method: string, params: Record<string, unknown> = {}) => {
 			if (method === 'agent.read')
@@ -59,9 +63,18 @@ it('withholds Enter from a dialog that opened after the command was typed', asyn
 	await withheld(/Enter was not sent: a dialog is open/);
 });
 
-it('withholds Enter while core reports the terminal blocked', async () => {
-	blocked = true;
-	await withheld(/Enter was not sent: the terminal is blocked/);
+it.each([{ state: 'blocked', kind: 'permission' }, { state: 'error' }])(
+	'withholds Enter while core reports $state',
+	async (reported) => {
+		status = reported;
+		await withheld(/Enter was not sent: the terminal is blocked/);
+	}
+);
+
+it('sends Enter past a block that only asks for a sign-in', async () => {
+	status = { state: 'blocked', kind: 'auth' };
+	await promptAgent('t1', '!ls');
+	expect(typed).toEqual(['!', 'ls', '\r']);
 });
 
 it('never hands the command back when the Enter itself fails', async () => {
@@ -70,7 +83,7 @@ it('never hands the command back when the Enter itself fails', async () => {
 });
 
 it('answers the prompt route with 504 and says to press Enter there', async () => {
-	blocked = true;
+	status = { state: 'blocked', kind: 'permission' };
 	const request = new Request('http://x', {
 		method: 'POST',
 		body: JSON.stringify({ text: '!ls' })
