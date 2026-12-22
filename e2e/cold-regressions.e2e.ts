@@ -1866,3 +1866,52 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 		expect(await pre.evaluate(gap)).toBeGreaterThanOrEqual(0);
 	}
 });
+
+for (const [name, target, path] of [
+	['a result', 'a[href="/a/b"]', '/a/b'],
+	['the conversation search link', 'a[href^="/search?q="]', '/search']
+]) {
+	test(`${name} in the drawer find box replaces history, so Home stays one step`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await fixture(page);
+		await page.goto('/');
+		await move(page, '/settings');
+		const drawer = page.getByRole('button', { name: /Session list|Workspaces/, exact: true });
+		await drawer.first().click();
+		await page.getByRole('searchbox', { name: 'Find in the session list' }).fill('Fixture b');
+		const depth = await page.evaluate(() => history.length);
+
+		await page.locator(`ul:has(a[href^="/search?q="]) ${target}`).click();
+		await expect.poll(() => new URL(page.url()).pathname).toBe(path);
+		expect(await page.evaluate(() => history.length)).toBe(depth);
+
+		await drawer.first().click();
+		await page.getByRole('link', { name: 'Home — all agents' }).click();
+		await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+	});
+}
+
+test('the home find box keeps a pending share, and leaves an IME Enter alone', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await fixture(page);
+	const share = '?shared=one.png&text=hello';
+	await page.goto(`/${share}`);
+	const box = page.getByRole('searchbox', { name: 'Find a space, agent or terminal' });
+	await box.fill('Fixture b');
+	const results = page.locator('ul:has(a[href^="/search?q="])');
+	await expect(results.locator('a[href^="/a/b"]')).toHaveAttribute('href', `/a/b${share}`);
+	await expect(results.locator('a[href^="/search"]')).toHaveAttribute(
+		'href',
+		'/search?q=Fixture%20b'
+	);
+
+	await box.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+	await expect(box).toHaveValue('Fixture b');
+	expect(new URL(page.url()).pathname).toBe('/');
+
+	await box.press('Enter');
+	await expect.poll(() => new URL(page.url()).pathname).toBe('/a/b');
+	expect(new URL(page.url()).search).toBe(share);
+});

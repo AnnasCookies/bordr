@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import { page } from '$app/state';
 	import { agentStore } from '#lib/agents.svelte.js';
 	import { replacesHistory } from '#lib/back.js';
@@ -17,12 +18,15 @@
 	 */
 	let {
 		label,
-		onpick
+		onpick,
+		query = ''
 	}: {
 		/** Two of these can be on screen (drawer over the home list), so each names itself. */
 		label: string;
 		/** Select through the owning page, as the tree's rows do. */
 		onpick?: (paneId: string) => void;
+		/** Carried onto a result's link, as the home rows carry a pending share. */
+		query?: string;
 	} = $props();
 
 	let q = $state('');
@@ -43,18 +47,29 @@
 	const rows = $derived(
 		term ? find(findable(panesStore.value?.workspaces ?? [], agentStore.agents), term) : []
 	);
-	const href = (paneId: string) => resolve('/a/[pane]', { pane: paneId });
+	const href = (paneId: string) =>
+		(resolve('/a/[pane]', { pane: paneId }) + query) as ResolvedPathname;
+
+	/**
+	 * Not during the click: emptying the box unmounts the link before SvelteKit
+	 * has read `data-sveltekit-replacestate` above it, and the move is pushed.
+	 */
+	function clearAfterClick() {
+		setTimeout(() => (q = ''));
+	}
 
 	/** Modified clicks stay native, so a result still opens in a new tab. */
 	function pick(event: MouseEvent, paneId: string) {
 		if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		q = '';
-		if (!onpick) return;
+		if (!onpick) return clearAfterClick();
 		event.preventDefault();
+		q = '';
 		onpick(paneId);
 	}
 
 	function onkeydown(event: KeyboardEvent) {
+		// The Enter or Escape that ends an IME composition belongs to the IME.
+		if (event.isComposing) return;
 		if (event.key === 'Escape') q = '';
 		if (event.key !== 'Enter' || !rows[0]) return;
 		event.preventDefault();
@@ -64,7 +79,7 @@
 		// As a clicked result does, through the layout's replace-history root.
 		else
 			void goto(href(paneId), {
-				replaceState: replacesHistory(prefs.value.backTo, page.url.pathname)
+				replace: replacesHistory(prefs.value.backTo, page.url.pathname)
 			});
 	}
 </script>
@@ -127,7 +142,7 @@
 					<a
 						href="{resolve('/search')}?q={encodeURIComponent(term)}"
 						onmousedown={(event) => event.preventDefault()}
-						onclick={() => (q = '')}
+						onclick={clearAfterClick}
 						class="block truncate px-2.5 py-1.5 text-[12px] text-muted transition-colors hover:bg-chip/60"
 					>
 						Search inside conversations for “{term}”

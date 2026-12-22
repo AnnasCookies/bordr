@@ -510,7 +510,7 @@
 			<main class="mx-auto w-full max-w-5xl flex-1 px-4 pt-3 pb-32 lg:pb-6">
 				<!-- The sidebar carries its own; two side by side would be one box twice. -->
 				{#if !(screen.wide && prefs.value.sidebarOpen)}
-					<div class="mb-3"><FindBox label="Find a space, agent or terminal" /></div>
+					<div class="mb-3"><FindBox label="Find a space, agent or terminal" {query} /></div>
 				{/if}
 				{#if sharedCount > 0}
 					<!--
