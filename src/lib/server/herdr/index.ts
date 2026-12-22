@@ -623,12 +623,25 @@ async function refuseOpenDialog(address: string, expectedScope?: string): Promis
 }
 
 /**
- * A send herdr took but did not confirm in time. Core holds a send while the
- * terminal has a half-typed line, so it often lands later. Only the send of
- * the text itself becomes this: a timeout before it (the dialog check, the
- * agent lookup, the `!` keystroke) means nothing went out.
+ * A send that may have gone, or has gone in part, so it must not be handed
+ * back to be sent again. Either herdr did not confirm the text in time (core
+ * holds a send while the terminal has a half-typed line, so it often lands
+ * later), or a `!` command is typed and its Enter did not go. A timeout before
+ * that (the dialog check, the agent lookup, the `!` keystroke) means nothing
+ * went out.
  */
-export class SendNotConfirmedError extends Error {}
+export class SendNotConfirmedError extends Error {
+	/** Set where "it may still arrive" would be untrue: the sender is told this instead. */
+	userMessage?: string;
+}
+
+function enterNotSent(cause: unknown): SendNotConfirmedError {
+	const reason = cause instanceof Error ? cause.message : String(cause);
+	const message = `The command is typed in that terminal but Enter was not sent: ${reason}. Check the terminal and press Enter there instead of sending again.`;
+	const notSent = new SendNotConfirmedError(message, { cause });
+	notSent.userMessage = message;
+	return notSent;
+}
 
 async function sendingText(call: Promise<unknown>): Promise<void> {
 	try {
@@ -682,12 +695,21 @@ export async function promptAgent(
 			// `\r` inside a paste is a newline, so the command sat there unsent
 			// and the next message was typed underneath it. Enter goes on its own.
 			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text }));
-			await new Promise((r) => setTimeout(r, 300));
-			// A dialog that opened in that pause would take the Enter as its answer.
-			await refuseOpenDialog(address, expectedScope);
-			// Typed, not `pane.send_keys`: core holds a key press for seconds
-			// after typed text. A `\r` on its own, after a pause, is Enter.
-			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text: '\r' }));
+			// The command is in the input from here on. Handed back and sent
+			// again, it would be typed twice and Enter would run both, joined.
+			try {
+				await new Promise((r) => setTimeout(r, 300));
+				// A dialog that opened in that pause would take the Enter as its answer.
+				await refuseOpenDialog(address, expectedScope);
+				// Typed keys skip core's own blocked check, which is what covers a
+				// dialog the screen read cannot make out.
+				if (await herdr.isBlocked(paneId)) throw new Error('the terminal is blocked');
+				// Typed, not `pane.send_keys`: core holds a key press for seconds
+				// after typed text. A `\r` on its own, after a pause, is Enter.
+				await herdr.request('pane.send_text', { pane_id: paneId, text: '\r' });
+			} catch (e) {
+				throw enterNotSent(e);
+			}
 			return;
 		}
 	}
