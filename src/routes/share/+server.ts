@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { uploadsDir } from '#lib/server/files.js';
+import { pruneOldUploads, uploadsDir } from '#lib/server/files.js';
 import type { RequestHandler } from './$types';
 
 /** Same ceiling the image route uses; the shrink happens on the phone. */
@@ -33,6 +33,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const dir = uploadsDir();
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	pruneOldUploads(dir);
 
 	const names: string[] = [];
 	for (const file of files.slice(0, 6)) {

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { error, isHttpError, json } from '@sveltejs/kit';
@@ -17,33 +17,11 @@ import {
 	PHOTO_TYPES,
 	storedName
 } from '#lib/server/attachments.js';
+import { pruneOldUploads } from '#lib/server/files.js';
 import { DATA_DIR } from '#lib/server/state-store.js';
 import type { RequestHandler } from './$types';
 
 const UPLOADS = join(DATA_DIR, 'uploads');
-const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-
-/**
- * Nothing else ever deletes an upload, and the agent has read it within
- * seconds of arrival. A week is generous for "I want to look at that again".
- */
-function pruneOldUploads(): void {
-	let names: string[];
-	try {
-		names = readdirSync(UPLOADS);
-	} catch {
-		return;
-	}
-	const cutoff = Date.now() - KEEP_MS;
-	for (const name of names) {
-		const path = join(UPLOADS, name);
-		try {
-			if (statSync(path).mtimeMs < cutoff) unlinkSync(path);
-		} catch {
-			// Already gone, or not ours to remove; either way not worth failing an upload over.
-		}
-	}
-}
 
 /**
  * Accept up to six files plus an optional caption, spool them to disk, and
@@ -92,7 +70,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	const paths: string[] = [];
 	if (!remote) {
 		mkdirSync(UPLOADS, { recursive: true, mode: 0o700 });
-		pruneOldUploads();
+		pruneOldUploads(UPLOADS);
 	}
 	for (const file of files) {
 		const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
