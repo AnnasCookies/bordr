@@ -2633,9 +2633,13 @@
 					}
 					// Arrows finish first. Never confirm an index read before their POSTs.
 					// A read, not the answer: however it fails (no reply, a refusal, a
-					// body cut short) nothing has been sent.
+					// body cut short) nothing has been sent. A question already left behind
+					// keeps its body unread: the queue is shared, so waiting on it would
+					// hold up the next pane's keys.
 					const fresh = await fetch(`/api/agents/${encodeURIComponent(originPane)}`)
-						.then((response) => (response.ok ? (response.json() as Promise<typeof detail>) : null))
+						.then((response) =>
+							response.ok && valid() ? (response.json() as Promise<typeof detail>) : null
+						)
 						.catch(() => null);
 					if (!fresh) {
 						if (valid()) sendError = 'Could not read the question again. Nothing was sent.';

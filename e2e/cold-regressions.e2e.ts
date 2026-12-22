@@ -1920,6 +1920,38 @@ for (const [how, reply] of failedReads) {
 	});
 }
 
+test('a question re-read left behind does not hold the next pane up on its body', async ({
+	page
+}) => {
+	const state = await fixture(page);
+	await openPane(page);
+	await focusPage(page);
+	// A route can only reply whole, so pane a's reply is built in the page: headers
+	// when asked for, then a body that never ends.
+	await page.evaluate(() => {
+		const real = window.fetch;
+		window.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) =>
+				input === '/api/agents/a'
+					? new Promise<Response>((resolve) => {
+							Object.assign(window, {
+								sendHeaders: () => resolve(new Response(new ReadableStream()))
+							});
+						})
+					: real(input, init),
+			real
+		);
+	});
+	await page.keyboard.press('Enter');
+	await page.waitForFunction(() => 'sendHeaders' in window);
+	await openPane(page, 'b');
+	await focusPage(page);
+	await page.evaluate(() => (window as Window & { sendHeaders?: () => void }).sendHeaders?.());
+	await page.keyboard.press('ArrowDown');
+	await expect.poll(() => state.keyPanes).toEqual(['b']);
+	expect(state.answers).toEqual([]);
+});
+
 test('an unconfirmed send leaves the scrollback open on another pane alone', async ({ page }) => {
 	const state = await fixture(page);
 	state.picker = false;
