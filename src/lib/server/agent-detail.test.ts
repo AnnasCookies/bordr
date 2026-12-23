@@ -340,6 +340,31 @@ describe('a question codex parked behind more than the window', () => {
 		expect((await read()).picker).toBeNull();
 	});
 
+	it('offers no card for a question only the wider history read reaches', async () => {
+		// Between one and three default windows back: shown, but out of the
+		// reach of the answer route, so a tap on a card would be refused.
+		const busy = Array.from({ length: 125 }, () =>
+			JSON.stringify({ type: 'event_msg', pad: 'x'.repeat(12000) })
+		);
+		const long = [question, ...busy, work(1)].join('\n') + '\n';
+		await local('codex', long);
+		fixture.tail = long;
+		fixture.questions = question;
+		for (const pane of ['fixture', 'remote~fixture']) {
+			fixture.raw.pane_id = pane;
+			fixture.visible = '› Ask Codex to do anything';
+			const quiet = await read(pane, 1_048_576);
+			expect(quiet.messages.some((m) => m.ask)).toBe(true);
+			expect(quiet.picker).toBeNull();
+			expect(quiet.status).toBe('working');
+
+			fixture.visible = collapsed;
+			const parked = await read(pane, 1_048_576);
+			expect(parked.picker?.question).toBe('Where will you test Sera?');
+			expect(parked.status).toBe('blocked');
+		}
+	});
+
 	it('reads the question lines on the machine a remote session runs on', async () => {
 		await local('codex', transcript);
 		fixture.raw.pane_id = 'remote~fixture';

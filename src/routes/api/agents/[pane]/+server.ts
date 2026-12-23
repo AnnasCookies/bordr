@@ -104,7 +104,8 @@ function explain(degraded: Degraded, harness: string, reason?: string): string |
 }
 
 // Tool output can fill a whole Codex window with just the last reply.
-// Try once more below the first manual history step (4 MiB).
+// Try once more below the first manual history step (4 MiB). `messages` is what
+// to show; `askable` is the first read's, which is all the answer route reads.
 async function conversationWindow(
 	adapter: Adapter,
 	agent: string,
@@ -132,14 +133,14 @@ async function conversationWindow(
 				wider.text.length > first.text.length &&
 				Buffer.byteLength(wider.text) <= 4 * DEFAULT_TAIL_BYTES
 			)
-				return { ...wider, messages: adapter.parse(wider.text) };
+				return { ...wider, messages: adapter.parse(wider.text), askable: messages };
 		} catch (e) {
 			// The code or name only: an error's message can quote the transcript.
 			const cause = e instanceof Error ? ('code' in e ? String(e.code) : e.name) : typeof e;
 			console.warn(`bordr: could not widen a ${agent} conversation: ${cause}`);
 		}
 	}
-	return { ...first, messages };
+	return { ...first, messages, askable: messages };
 }
 
 export const GET: RequestHandler = async ({ params, url, request }) => {
@@ -220,6 +221,8 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	const adapter = adapterFor(summary.agent, { remote: parsePane(params.pane).machineId !== '' });
 
 	let messages: Message[] = [];
+	/** Where a question card may come from: one found only by the wider read cannot be answered. */
+	let askable: Message[] = [];
 	let degraded: Degraded = 'none';
 	let reason: string | undefined;
 	let hasMore = false;
@@ -272,6 +275,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 						degraded = 'stale-session';
 					} else {
 						messages = tail.messages;
+						askable = tail.askable;
 						queue = parseQueue(remote);
 						model = parseModel(remote);
 						workingDir = agentCwd(remote);
@@ -321,6 +325,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 						degraded = 'stale-session';
 					} else {
 						messages = tail.messages;
+						askable = tail.askable;
 						queue = parseQueue(tail.text);
 						model = await latestModel(path);
 						workingDir = agentCwd(tail.text);
@@ -424,7 +429,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	const transcriptPicker =
 		summary.agent === 'omp' || !adapter
 			? null
-			: await findPendingAsk(messages, visible, async () => {
+			: await findPendingAsk(degraded === 'none' ? askable : [], visible, async () => {
 					// Unreadable is the same as nothing found: the screen still shows the question.
 					const lines = furtherQuestions ? await furtherQuestions().catch(() => null) : null;
 					return lines === null ? null : adapter.parse(lines);
