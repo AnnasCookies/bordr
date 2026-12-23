@@ -397,6 +397,14 @@ describe('remoteImages', () => {
 		expect(ssh.spawned).toHaveLength(3);
 	});
 
+	it('refuses base64 that lost its end, which no browser can draw', async () => {
+		const { remoteImages } = await import('./connections');
+		const cut = remoteImages(MACHINE, ['/s/j.png', '/s/k.png', '/s/l.png'], 1000);
+		// One byte is `AA==`: whole, then short of one `=`, then with one too many.
+		answer(['+ 1:1 png AA==', '+ 1:1 png AA=', '+ 0:1 png A===']);
+		expect([...(await cut).keys()]).toEqual(['/s/j.png']);
+	});
+
 	it('refuses a picture whose bytes do not match its stated size', async () => {
 		const { remoteImages } = await import('./connections');
 		const cut = remoteImages(MACHINE, ['/s/e.png'], 1000);

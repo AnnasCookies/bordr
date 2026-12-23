@@ -798,9 +798,12 @@ export async function remoteImages(
 				// The bytes that came must be the bytes that were sized: a file still
 				// being written, or a reply cut short, is not a picture yet.
 				const size = Number(sig.split(':')[0]);
-				const got = /^[A-Za-z0-9+/]+=*$/.test(data)
-					? Math.floor((data.length * 3) / 4) - (data.match(/=*$/)?.[0].length ?? 0)
-					: -1;
+				// Whole groups of four only: a string short of its last `=` can still
+				// come to the right size, and no browser draws it.
+				const got =
+					data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data)
+						? (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
+						: -1;
 				const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
 				const bytes = src ? size : 0;
 				remember(key, { due: src ? checkDue : retryDue, sig: src ? sig : '-', src, bytes });
