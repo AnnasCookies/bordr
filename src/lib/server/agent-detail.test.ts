@@ -9,7 +9,8 @@ const fixture = vi.hoisted(() => ({
 	visible: '',
 	tail: '',
 	head: '',
-	questions: ''
+	questions: '',
+	imagesAsked: [] as Array<{ machine: string; paths: string[] }>
 }));
 vi.mock('#lib/server/herdr/index.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/herdr/index.js')>()),
@@ -32,7 +33,11 @@ vi.mock('#lib/server/herdr/connections.js', () => ({
 		_bytes: number,
 		head = false
 	) => (head ? fixture.head : fixture.tail),
-	remoteQuestionLines: async () => fixture.questions
+	remoteQuestionLines: async () => fixture.questions,
+	remoteImages: async (machine: { id: string }, paths: string[]) => {
+		fixture.imagesAsked.push({ machine: machine.id, paths });
+		return new Map(paths.map((path) => [path, { src: 'data:image/png;base64,AAAA', bytes: 3 }]));
+	}
 }));
 import { GET } from '../../routes/api/agents/[pane]/+server';
 import { toSummary } from '#lib/server/herdr/index.js';
@@ -102,6 +107,28 @@ it('offers older messages when a full remote window holds non-ASCII text', async
 	expect(Buffer.byteLength(fixture.tail)).toBeGreaterThanOrEqual(1024);
 	expect(fixture.tail.length).toBeLessThan(1024);
 	expect((await read('remote~fixture')).hasMore).toBe(true);
+});
+it('shows a picture a remote agent sent, fetched from the machine it is on', async () => {
+	await local('claude', '');
+	fixture.raw.pane_id = 'remote~fixture';
+	fixture.imagesAsked = [];
+	fixture.tail =
+		JSON.stringify({
+			type: 'assistant',
+			message: {
+				role: 'assistant',
+				content: [
+					{ type: 'tool_use', id: 'send', name: 'SendUserFile', input: { files: ['/shots/a.png'] } }
+				]
+			}
+		}) + '\n';
+	const detail = await read('remote~fixture');
+	expect(fixture.imagesAsked).toEqual([{ machine: 'remote', paths: ['/shots/a.png'] }]);
+	expect(detail.messages.flatMap((message) => message.blocks ?? [])).toContainEqual({
+		kind: 'image',
+		src: 'data:image/png;base64,AAAA',
+		caption: ''
+	});
 });
 
 it('preserves lifecycle on degraded snapshots and suppresses non-live OMP asks in detail and list', async () => {
