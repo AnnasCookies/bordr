@@ -25,28 +25,6 @@ interface OnScreenPicker {
  */
 export const STALE_HOLD_MS = 30_000;
 
-/**
- * Which question a card is, for holding it: the question and its answers.
- * Looser than `pickerIdentity` because Codex's question comes from the
- * transcript first and from the screen once the answer opens it, with a
- * write-in row added, and both are the same question.
- */
-export function holdKey(
-	picker:
-		| {
-				question: string | null;
-				options: { label: string; writeIn?: boolean }[];
-		  }
-		| null
-		| undefined
-): string {
-	if (!picker) return '';
-	const answers = picker.options
-		.filter((o) => !o.writeIn && !/^Other(?: \(write an answer\))?$/i.test(o.label))
-		.map((o) => o.label);
-	return JSON.stringify([picker.question?.replace(/\s+/g, ' ').trim() ?? '', answers]);
-}
-
 /** Whether tapping an option is echoed as a message you sent. */
 export function echoesAnswer(picker: OnScreenPicker | null | undefined): boolean {
 	return picker?.multi !== true;
@@ -96,27 +74,70 @@ export function cardHeld(
 	if (
 		state.sendingScope === state.scope &&
 		state.sendingPaneId === state.paneId &&
-		state.sendingKey !== '' &&
-		state.sendingKey === state.pickerKey
+		sameHeldCard(state.sendingKey, state.pickerKey)
 	)
 		return true;
 	return (
 		state.answeredScope === state.scope &&
 		state.answeredPaneId === state.paneId &&
-		state.answeredKey !== '' &&
-		state.answeredKey === state.pickerKey &&
+		sameHeldCard(state.answeredKey, state.pickerKey) &&
 		answerHeld(state, holdMs)
 	);
 }
 
+type HeldPicker = Parameters<typeof pickerIdentity>[0];
+
+/** The free-text row codex adds below a question's own answers once it is open. */
+const CODEX_OTHER = /^Other(?: \(write an answer\))?$/i;
+
 /**
- * The key a held card is matched by. Only Codex shows one question from two
- * sources, so only Codex gets the loose key. Everywhere else the full
- * identity stands: two Claude permission prompts differ only in `context`
- * (the command), and the second must not be hidden as the first.
+ * The answers of a codex question, or null for any other codex dialog.
+ *
+ * The transcript form holds the question's own choices, so one called "Other"
+ * is a choice. Only the opened form has the extra row, always last.
  */
-export function heldKey(picker: Parameters<typeof pickerIdentity>[0], agent: string): string {
-	return agent === 'codex' ? holdKey(picker) : pickerIdentity(picker);
+function codexAnswers(picker: NonNullable<HeldPicker>): string[] | null {
+	const labels = picker.options.map((o) => o.label);
+	if (picker.answer === 'text') return labels;
+	const last = picker.options.at(-1);
+	return last && (last.writeIn || CODEX_OTHER.test(last.label)) ? labels.slice(0, -1) : null;
+}
+
+/**
+ * The key a held card is matched by; compare two with `sameHeldCard`.
+ *
+ * Only a codex question is shown from two sources, the transcript and then
+ * the screen once the answer opens it, so only that gets the loose key.
+ * Everywhere else the full identity stands, codex's approvals included: two
+ * permission prompts can differ only in `context` (the command), and the
+ * second must not be hidden as the first.
+ */
+export function heldKey(picker: HeldPicker, agent: string): string {
+	const answers = picker && agent === 'codex' ? codexAnswers(picker) : null;
+	if (!picker || !answers) return pickerIdentity(picker);
+	// An object, where `pickerIdentity` writes an array: the two never collide.
+	return JSON.stringify({ asked: (picker.question ?? '').replace(/\s+/g, ''), answers });
+}
+
+function looseKey(key: string): { asked: string; answers: string[] } | null {
+	return key.startsWith('{') ? JSON.parse(key) : null;
+}
+
+/**
+ * Whether two held keys are one card.
+ *
+ * The screen parser keeps a single row of a question that wraps, so a loose
+ * key also matches when one wording contains the other and the answers are
+ * the same. Full identities match only when identical.
+ */
+export function sameHeldCard(a: string, b: string): boolean {
+	if (a === b) return a !== '';
+	const [one, other] = [looseKey(a), looseKey(b)];
+	if (!one?.asked || !other?.asked) return false;
+	return (
+		JSON.stringify(one.answers) === JSON.stringify(other.answers) &&
+		(one.asked.includes(other.asked) || other.asked.includes(one.asked))
+	);
 }
 
 /**

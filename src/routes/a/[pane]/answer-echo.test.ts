@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { parsePicker } from '#lib/server/picker.js';
 import {
 	answerHeld,
 	cardHeld,
 	echoesAnswer,
 	heldKey,
-	holdKey,
 	holdsAnswer,
+	sameHeldCard,
 	STALE_HOLD_MS
 } from './answer-echo';
 
@@ -103,36 +104,110 @@ describe('the hold after a confirmed answer', () => {
 		expect(answerHeld({ answeredAt: 1000, freshAt: 1500, now: 1000 + 9_000 }, 8_000)).toBe(false);
 		expect(answerHeld({ answeredAt: 1000, freshAt: 1500, now: 1000 + 7_000 }, 8_000)).toBe(true);
 	});
-
-	/** Codex: the transcript question and the opened dialog are one question. */
-	it('keys a Codex question the same from the transcript and from the screen', () => {
-		const transcript = {
-			question: 'Which fruit do you like?',
-			options: [{ label: 'Apple' }, { label: 'Banana' }]
-		};
-		const opened = {
-			question: 'Which  fruit do you like?',
-			options: [{ label: 'Apple' }, { label: 'Banana' }, { label: 'Other' }]
-		};
-		expect(holdKey(opened)).toBe(holdKey(transcript));
-		expect(holdKey({ ...transcript, question: 'Which drink?' })).not.toBe(holdKey(transcript));
-		expect(holdKey(null)).toBe('');
-	});
 });
 
 describe('heldKey', () => {
-	const ask = (context: string[]) => ({
-		question: 'Do you want to proceed?',
-		context,
-		options: [
-			{ index: 1, label: 'Yes', selected: false },
-			{ index: 2, label: 'No', selected: false }
-		]
+	const options = (labels: string[]) =>
+		labels.map((label, at) => ({ index: at + 1, label, selected: at === 0 }));
+	const approval = (command: string) => ({
+		question: 'Would you like to run the following command?',
+		context: [command],
+		options: options(['Yes', 'No'])
 	});
-	it('tells two permission prompts apart by their command', () => {
-		expect(heldKey(ask(['rm a']), 'claude')).not.toBe(heldKey(ask(['rm b']), 'claude'));
+	/** A codex question as the transcript gives it, before the answer opens it. */
+	const asked = (question: string, labels: string[]) => ({
+		question,
+		context: [],
+		answer: 'text' as const,
+		options: options(labels)
 	});
-	it('keeps the loose key for Codex, whose question comes from two sources', () => {
-		expect(heldKey(ask(['a']), 'codex')).toBe(heldKey(ask(['b']), 'codex'));
+	/** The same kind of question as the screen gives it, once open. */
+	const opened = (question: string, labels: string[], extra = 'Other (write an answer)') => ({
+		question,
+		context: ['whatever codex drew above it'],
+		options: options([...labels, extra])
+	});
+	const same = (a: Parameters<typeof heldKey>[0], b: Parameters<typeof heldKey>[0]) =>
+		sameHeldCard(heldKey(a, 'codex'), heldKey(b, 'codex'));
+
+	it.each(['claude', 'codex'])('tells two %s approvals apart by their command', (agent) => {
+		const [first, second] = [heldKey(approval('rm a'), agent), heldKey(approval('rm b'), agent)];
+		expect(sameHeldCard(first, second)).toBe(false);
+		expect(sameHeldCard(first, first)).toBe(true);
+	});
+
+	it('knows a codex question from the transcript and from the screen as one', () => {
+		const transcript = asked('Which fruit do you like?', ['Apple', 'Banana']);
+		for (const extra of ['Other', 'Other (write an answer)'])
+			expect(
+				same(transcript, opened('Which  fruit do you like?', ['Apple', 'Banana'], extra))
+			).toBe(true);
+		const writeIn = opened('Which fruit do you like?', ['Apple', 'Banana'], 'Type something.');
+		writeIn.options[2] = Object.assign(writeIn.options[2], { writeIn: true });
+		expect(same(transcript, writeIn)).toBe(true);
+	});
+
+	it('does not take a different question, or no question, for the one answered', () => {
+		const fruit = asked('Which fruit do you like?', ['Apple', 'Banana']);
+		expect(same(fruit, opened('Which one is ripe?', ['Apple', 'Banana']))).toBe(false);
+		expect(same(fruit, opened('Which fruit do you like?', ['Apple', 'Cherry']))).toBe(false);
+		expect(same(fruit, opened('', ['Apple', 'Banana']))).toBe(false);
+		expect(heldKey(null, 'codex')).toBe('');
+		expect(sameHeldCard('', '')).toBe(false);
+	});
+
+	it("keeps a question's own Other choice", () => {
+		const [two, three] = [
+			asked('Which?', ['One', 'Two']),
+			asked('Which?', ['One', 'Two', 'Other'])
+		];
+		expect(same(two, three)).toBe(false);
+		// Only the row codex added goes, not the choice above it.
+		expect(same(three, opened('Which?', ['One', 'Two', 'Other']))).toBe(true);
+	});
+
+	/** The answered card came back: the parser keeps one row of a question that wraps. */
+	it('holds a wrapped question through its opened form, while sending and once answered', () => {
+		const rows = [
+			'Where will you test Sera? The staging site needs a deploy first, and the local preview',
+			'runs from the main worktree, so pick the one whose build you will actually look at.'
+		];
+		const labels = ['Existing staging site', 'Local preview'];
+		const parsed = parsePicker(
+			[
+				...rows.map((row) => `  ${row}`),
+				'',
+				`  › 1. ${labels[0]}`,
+				`    2. ${labels[1]}`,
+				'    3. Other (write an answer)',
+				'',
+				'  enter submit   ctrl + ] skip'
+			].join('\n')
+		);
+		// The premise: one row of the two is all the parsed question has.
+		expect(rows).toContain(parsed?.question);
+
+		const key = heldKey(asked(rows.join(' '), labels), 'codex');
+		const state = {
+			paneId: 'a',
+			scope: '',
+			sendingScope: '',
+			sendingPaneId: 'a',
+			sendingKey: '',
+			answeredScope: '',
+			answeredPaneId: 'a',
+			answeredKey: '',
+			answeredAt: 1000,
+			freshAt: 2000,
+			now: 3000
+		};
+		for (const form of [parsed, opened(rows[1], labels)]) {
+			const pickerKey = heldKey(form, 'codex');
+			expect(cardHeld({ ...state, pickerKey, sendingKey: key }, 8000)).toBe(true);
+			expect(cardHeld({ ...state, pickerKey, answeredKey: key }, 8000)).toBe(true);
+		}
+		const pickerKey = heldKey(opened('Which build do you want?', labels), 'codex');
+		expect(cardHeld({ ...state, pickerKey, sendingKey: key }, 8000)).toBe(false);
+		expect(cardHeld({ ...state, pickerKey, answeredKey: key }, 8000)).toBe(false);
 	});
 });
