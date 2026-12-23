@@ -36,21 +36,6 @@ export function hasTodoPlan(blocks: Block[] | undefined): boolean {
 	return blocks?.some((block) => todoPlanForBlock(block) !== null) ?? false;
 }
 
-/**
- * Whether the work may be folded into a tool tally. Thinking is a message and
- * a todo is live conversation state, so neither may disappear inside a group.
- */
-export function onlyToolWork(blocks: Block[] | undefined): boolean {
-	let hasTool = false;
-	for (const block of blocks ?? []) {
-		if (segmentKind(block) === 'prose') continue;
-		if (block.kind === 'tool' && block.supersededTodo) continue;
-		if (block.kind !== 'tool' || todoPlanForBlock(block) !== null) return false;
-		hasTool = true;
-	}
-	return hasTool;
-}
-
 /** A turn made entirely from thinking blocks, for joining adjacent rows. */
 export function onlyThinking(blocks: Block[] | undefined): boolean {
 	if (!blocks?.length) return false;

@@ -4,7 +4,6 @@ import {
 	hasTodoPlan,
 	messageSegments,
 	onlyThinking,
-	onlyToolWork,
 	proseBlocks,
 	todoPlanForBlock,
 	workBlocks
@@ -53,11 +52,7 @@ describe('message segments', () => {
 		expect(workBlocks([thinking, first, tool])).toEqual([thinking, tool]);
 	});
 
-	it('does not group thinking or todo cards with tool-only work', () => {
-		expect(onlyToolWork([tool])).toBe(true);
-		expect(onlyToolWork([thinking, tool])).toBe(false);
-		expect(onlyToolWork([thinking])).toBe(false);
-		expect(onlyToolWork([todo])).toBe(false);
+	it('keeps a todo card as conversation state', () => {
 		expect(hasTodoPlan([todo])).toBe(true);
 		expect(todoPlanForBlock(todo)?.phases[0].items[0].content).toBe('Keep visible');
 	});
@@ -68,7 +63,6 @@ describe('message segments', () => {
 		expect(messageSegments([first, superseded, last])).toEqual([
 			{ kind: 'prose', blocks: [first, last] }
 		]);
-		expect(onlyToolWork([superseded])).toBe(false);
 		expect(hasTodoPlan([superseded])).toBe(false);
 	});
 

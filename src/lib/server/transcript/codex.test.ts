@@ -205,9 +205,181 @@ describe('codex adapter: request_user_input', () => {
 		expect(messages.filter((m) => m.role === 'user')).toEqual([]);
 	});
 
+	it('retires a card only for an answer to the question it shows', async () => {
+		const { pendingAsk } = await import('../picker');
+		const both = (ids: boolean) =>
+			call({
+				questions: [
+					{ ...(ids && { id: 'a' }), title: 'Which colour?', options: ['Red', 'Green'] },
+					{ ...(ids && { id: 'b' }), title: 'Which size?', options: ['Big', 'Small'] }
+				]
+			});
+		const result = (a: string[], b: string[]) =>
+			JSON.stringify({
+				type: 'response_item',
+				payload: {
+					type: 'function_call_output',
+					call_id: 'c1',
+					output: JSON.stringify({ answers: { a: { answers: a }, b: { answers: b } } })
+				}
+			});
+		const pending = (ids: boolean, output: string) =>
+			pendingAsk(codexAdapter.parse(both(ids) + '\n' + output))?.question;
+		expect(pending(true, result([], ['Big']))).toBe('Which colour?');
+		expect(pending(true, result(['Red'], []))).toBeUndefined();
+		// Without ids there is no telling which of the two was answered.
+		expect(pending(false, result([], ['Big']))).toBe('Which colour?');
+	});
+
+	it('offers no card for a title that is not text', () => {
+		const [m] = codexAdapter.parse(call({ questions: [{ title: 5, options: ['Red'] }] }));
+		expect(m.ask).toBeUndefined();
+	});
+
 	it('stays pending when the reply answers another call, or a later question of this one', async () => {
 		const { pendingAsk } = await import('../picker');
 		for (const other of [reply('c2', 0), reply('c1', 1)])
 			expect(pendingAsk(codexAdapter.parse(asked + '\n' + other))?.question).toBe('Which colour?');
+	});
+});
+
+describe('Codex work in the conversation', () => {
+	const timestamp = '2026-12-13T12:00:00Z';
+	const parse = (...items: unknown[]) =>
+		codexAdapter.parse(
+			items
+				.map((payload) => JSON.stringify({ type: 'response_item', timestamp, payload }))
+				.join('\n')
+		);
+
+	it('keeps times for pending prompt placement', () => {
+		expect(
+			parse({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hello' }] })[0]
+				.at
+		).toBe(Date.parse(timestamp));
+	});
+
+	it('pairs parallel results by id without adding phantom calls', () => {
+		const [m] = parse(
+			{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Checking' }] },
+			{
+				type: 'function_call',
+				name: 'exec_command',
+				call_id: 'a',
+				arguments: '{"cmd":"git status"}'
+			},
+			{
+				type: 'custom_tool_call',
+				name: 'exec',
+				call_id: 'b',
+				input: 'text(await tools.exec_command({cmd:"pwd"}))'
+			},
+			{
+				type: 'custom_tool_call_output',
+				call_id: 'b',
+				output: [{ type: 'input_text', text: '/repo' }]
+			},
+			{
+				type: 'function_call_output',
+				call_id: 'a',
+				output: 'Process exited with code 1\nOutput:\nfailed'
+			}
+		);
+		expect(m.tools).toHaveLength(2);
+		expect(m.blocks).toMatchObject([
+			{ kind: 'text', text: 'Checking' },
+			{
+				kind: 'tool',
+				summary: 'git status',
+				input: { cmd: 'git status' },
+				result: { isError: true }
+			},
+			{ kind: 'tool', input: { input: expect.stringContaining('pwd') }, result: { text: '/repo' } }
+		]);
+	});
+	it.each([
+		['inner quotes of the other kind', `{cmd:"rg -n 'foo bar' src"}`, "rg -n 'foo bar' src"],
+		['escaped quotes and backslashes', `{cmd:"rg \\"a b\\" C:\\\\tmp"}`, 'rg "a b" C:\\tmp'],
+		['a single-quoted string', `{cmd:'echo "hi there"'}`, 'echo "hi there"'],
+		['a template string', '{"cmd": `git log --format="%h"`}', 'git log --format="%h"'],
+		['a command the slice cuts off', `{cmd:"echo '${'a'.repeat(600)}'"}`, `echo '${'a'.repeat(74)}`]
+	])('summarises a wrapped command with %s', (_case, wrapper, summary) => {
+		const [m] = parse({
+			type: 'custom_tool_call',
+			name: 'exec',
+			call_id: 'a',
+			input: `text(await tools.exec_command(${wrapper}))`
+		});
+		expect(m.tools[0].summary).toBe(summary);
+	});
+
+	it('summarises a plain command that mentions `cmd:` as itself', () => {
+		const command = `rg "cmd: 'x'" src/lib`;
+		const [m] = parse({
+			type: 'function_call',
+			name: 'exec_command',
+			call_id: 'a',
+			arguments: JSON.stringify({ cmd: command })
+		});
+		expect(m.tools[0].summary).toBe(command);
+	});
+
+	it('ignores orphan results when reading a tail', () => {
+		expect(parse({ type: 'function_call_output', call_id: 'missing', output: 'old' })).toEqual([]);
+	});
+});
+
+describe('Codex images and answers', () => {
+	const parse = (...items: unknown[]) =>
+		codexAdapter.parse(
+			items.map((payload) => JSON.stringify({ type: 'response_item', payload })).join('\n')
+		);
+	const image = (image_url: string) => ({ type: 'input_image', image_url });
+	const user = (...content: unknown[]) => ({ type: 'message', role: 'user', content });
+	const src = 'data:image/png;base64,AA==';
+	it('shows an image on its own and keeps mixed blocks in order', () => {
+		const [only, mixed, wrapped] = parse(
+			user(image(src)),
+			user(image(src), { type: 'input_text', text: 'caption' }),
+			user({ type: 'input_text', text: '<image name=[Image #1] path="/tmp/a.png">' }, image(src), {
+				type: 'input_text',
+				text: '</image>'
+			})
+		);
+		expect(wrapped?.blocks).toEqual(only?.blocks);
+		expect(only?.blocks).toMatchObject([{ kind: 'image', src }]);
+		expect(mixed.blocks).toMatchObject([
+			{ kind: 'image', src },
+			{ kind: 'text', text: 'caption' }
+		]);
+	});
+	it('spends the image budget on the newest pictures', () => {
+		const big = (fill: string) => `data:image/png;base64,${fill.repeat(4_000_000)}`;
+		const [older, newer] = parse(user(image(big('A'))), user(image(big('B'))));
+		expect(older?.text).toContain('Image unavailable');
+		expect(newer?.blocks).toMatchObject([{ kind: 'image', src: big('B') }]);
+	});
+	it('shows a placeholder for unavailable images without loading external URLs', () => {
+		const [m] = parse(user(image('https://example.org/picture.png')));
+		expect(m?.text).toContain('Image unavailable');
+		expect(JSON.stringify(m)).not.toContain('example.org');
+	});
+	it('clears a question when its own result carries the answer, not an async acknowledgement', async () => {
+		const { pendingAsk } = await import('../picker');
+		const ask = {
+			type: 'function_call',
+			name: 'request_user_input_async',
+			call_id: 'id',
+			arguments: JSON.stringify({ questions: [{ title: 'Which?', options: ['Red', 'Green'] }] })
+		};
+		const result = (call_id: string, output: string) => ({
+			type: 'function_call_output',
+			call_id,
+			output
+		});
+		const answers = JSON.stringify({ answers: { q: { answers: ['Red'] } } });
+		expect(pendingAsk(parse(ask, result('id', 'queued')))).not.toBeNull();
+		expect(pendingAsk(parse(ask, result('other', answers)))).not.toBeNull();
+		expect(pendingAsk(parse(ask, result('id', answers)))).toBeNull();
 	});
 });

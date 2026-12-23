@@ -12,7 +12,7 @@ import {
 	tabLabels,
 	workspaceLabels
 } from '#lib/server/herdr/index.js';
-import { adapterFor } from '#lib/server/transcript/index.js';
+import { adapterFor, type Adapter } from '#lib/server/transcript/index.js';
 import { agentCwd } from '#lib/server/transcript/cwd.js';
 import { parsePane } from '#lib/server/herdr/address.js';
 import { branchesFor } from '#lib/server/herdr/branches.js';
@@ -48,7 +48,7 @@ import { extractStatusLines } from '#lib/server/status.js';
 import { extractActivity } from '#lib/server/activity.js';
 import { piScreenWorking, piTranscriptSettled, piStatusDiagnostic } from '#lib/server/pi-status.js';
 import { stripAnsi } from '#lib/ansi.js';
-import { cleanSnapshot } from '#lib/server/snapshot.js';
+import { cleanSnapshot, codexWelcome } from '#lib/server/snapshot.js';
 import { fingerprint, trace, tracing } from '#lib/server/trace.js';
 import { pickerIdentity } from '#lib/picker-shortcut.js';
 import type { AgentDetail, Message } from '#lib/types.js';
@@ -111,6 +111,46 @@ function explain(degraded: Degraded, harness: string, reason?: string): string |
 		default:
 			return degraded satisfies never;
 	}
+}
+
+// Tool output can fill a whole Codex window with just the last reply.
+// Try once more below the first manual history step (4 MiB). `messages` is what
+// to show; `askable` is the first read's, which is all the answer route reads.
+async function conversationWindow(
+	adapter: Adapter,
+	agent: string,
+	bytes: number,
+	read: (size: number) => Promise<{ text: string; partial: boolean } | null>
+) {
+	const first = await read(bytes);
+	if (!first) return null;
+	const messages = adapter.parse(first.text);
+	if (
+		agent === 'codex' &&
+		bytes === DEFAULT_TAIL_BYTES &&
+		first.partial &&
+		messages.filter((m) => m.role === 'user').length < 3
+	) {
+		// The wider read is extra: whatever goes wrong with it, the first stands.
+		try {
+			const wider = await read(3 * DEFAULT_TAIL_BYTES);
+			// The first read can already reach further back than asked (the tail
+			// reader grows until it has whole lines), so keep whichever holds more.
+			// The wider one can grow too: at the first manual step (4 MiB) or past
+			// it, "Load earlier" would then show less than was already on screen.
+			if (
+				wider &&
+				wider.text.length > first.text.length &&
+				Buffer.byteLength(wider.text) < 4 * DEFAULT_TAIL_BYTES
+			)
+				return { ...wider, messages: adapter.parse(wider.text), askable: messages };
+		} catch (e) {
+			// The code or name only: an error's message can quote the transcript.
+			const cause = e instanceof Error ? ('code' in e ? String(e.code) : e.name) : typeof e;
+			console.warn(`bordr: could not widen a ${agent} conversation: ${cause}`);
+		}
+	}
+	return { ...first, messages, askable: messages };
 }
 
 export const GET: RequestHandler = async ({ params, url, request }) => {
@@ -193,6 +233,8 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	const adapter = adapterFor(summary.agent, { remote: parsePane(params.pane).machineId !== '' });
 
 	let messages: Message[] = [];
+	/** Where a question card may come from: one found only by the wider read cannot be answered. */
+	let askable: Message[] = [];
 	let degraded: Degraded = 'none';
 	let reason: string | undefined;
 	let hasMore = false;
@@ -220,21 +262,32 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		// rather than looked for on this disk.
 		const { machineId } = parsePane(params.pane);
 		if (machineId) {
-			const connection = await ensureConnection(machineId);
-			const remote = connection
-				? await remoteTranscriptTail(connection.machine, summary.agent, sessionId, windowBytes)
-				: null;
-			if (connection && summary.agent === 'codex')
-				furtherQuestions = () => remoteQuestionLines(connection.machine, summary.agent, sessionId);
-			if (remote === null) {
-				degraded = 'no-session';
-				reason = `The transcript for this pane lives on ${connection?.machine.label ?? machineId}; bordr could not read it over ssh. Its screen is shown instead.`;
-			} else {
-				try {
+			try {
+				const connection = await ensureConnection(machineId);
+				if (connection && summary.agent === 'codex')
+					furtherQuestions = () =>
+						remoteQuestionLines(connection.machine, summary.agent, sessionId);
+				const tail = connection
+					? await conversationWindow(adapter, summary.agent, windowBytes, async (size) => {
+							const text = await remoteTranscriptTail(
+								connection.machine,
+								summary.agent,
+								sessionId,
+								size
+							);
+							return text === null ? null : { text, partial: Buffer.byteLength(text) >= size };
+						})
+					: null;
+				if (!tail) {
+					degraded = 'no-session';
+					reason = `The transcript for this pane lives on ${connection?.machine.label ?? machineId}; bordr could not read it over ssh. Its screen is shown instead.`;
+				} else {
+					const remote = tail.text;
 					if (summary.agent === 'omp' && piSessionEnded(remote)) {
 						degraded = 'stale-session';
 					} else {
-						messages = adapter.parse(remote);
+						messages = tail.messages;
+						askable = tail.askable;
 						// Pictures the agent sent are on that machine too, so they
 						// are fetched from it; adapterFor never reads this disk for them.
 						if (connection)
@@ -255,14 +308,14 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 								)) ?? '',
 								Infinity
 							);
-						// In bytes, as the window is: a character count falls short on any non-ASCII text.
-						hasMore = Buffer.byteLength(remote) >= windowBytes;
-						if (messages.length === 0) degraded = 'empty';
+						hasMore = tail.partial;
+						if (messages.length === 0 && !(summary.agent === 'codex' && tail.partial))
+							degraded = 'empty';
 					}
-				} catch (e) {
-					degraded = 'unreadable';
-					reason = e instanceof Error ? e.message : String(e);
 				}
+			} catch (e) {
+				degraded = 'unreadable';
+				reason = e instanceof Error ? e.message : String(e);
 			}
 		} else {
 			const path = await resolveLocalTranscript(adapter, summary.paneId, summary.agent, sessionId);
@@ -274,7 +327,10 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			} else {
 				if (summary.agent === 'codex') furtherQuestions = () => readQuestionLines(path);
 				try {
-					const tail = await readTranscriptTail(path, windowBytes);
+					const tail = await conversationWindow(adapter, summary.agent, windowBytes, (size) =>
+						readTranscriptTail(path, size)
+					);
+					if (!tail) throw new Error('Transcript unavailable');
 					// The sub-agents live beside this file, so its path is what finds
 					// them. Local branch only: a remote pane's transcript is on that
 					// machine and its children are with it.
@@ -286,7 +342,8 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 					if (summary.agent === 'omp' && piSessionEnded(tail.text)) {
 						degraded = 'stale-session';
 					} else {
-						messages = adapter.parse(tail.text);
+						messages = tail.messages;
+						askable = tail.askable;
 						queue = parseQueue(tail.text);
 						model = await latestModel(path);
 						workingDir = agentCwd(tail.text);
@@ -314,7 +371,18 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		// Message by hand rather than through an adapter, and a message with no
 		// `blocks` renders as an empty bubble — the snapshot, which is the whole
 		// point of the degraded path, vanished.
-		messages = [backfillBlocks({ role: 'assistant', text: cleanSnapshot(visible), tools: [] })];
+		const text = cleanSnapshot(visible);
+		if (
+			summary.agent === 'codex' &&
+			summary.status === 'idle' &&
+			degraded === 'no-session' &&
+			!sessionId &&
+			codexWelcome(text)
+		) {
+			reason = 'Codex is ready.';
+		} else {
+			messages = [backfillBlocks({ role: 'assistant', text, tools: [] })];
+		}
 		hasMore = false;
 	}
 
@@ -379,7 +447,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	const transcriptPicker =
 		summary.agent === 'omp' || !adapter
 			? null
-			: await findPendingAsk(messages, visible, async () => {
+			: await findPendingAsk(degraded === 'none' ? askable : [], visible, async () => {
 					// Unreadable is the same as nothing found: the screen still shows the question.
 					const lines = furtherQuestions ? await furtherQuestions().catch(() => null) : null;
 					return lines === null ? null : adapter.parse(lines);

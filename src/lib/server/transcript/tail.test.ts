@@ -66,6 +66,7 @@ describe('readTranscriptTail', () => {
 		expect(partial).toBe(false);
 		expect(text.startsWith(before)).toBe(true);
 		expect(text.endsWith(after)).toBe(true);
+		expect((await readTranscriptTail(p, 1_048_576)).partial).toBe(false);
 	});
 
 	it('serves an unchanged file from cache', async () => {

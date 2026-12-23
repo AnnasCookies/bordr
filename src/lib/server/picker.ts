@@ -128,9 +128,14 @@ export function sameOpenedQuestion(original: Picker, opened: Picker, screen: str
 	const ids = new Set(matched.map((row) => row!.index));
 	if (ids.size !== original.options.length) return false;
 	// Codex adds its own free-text row when opening; unrelated extra options are not equivalent.
-	return opened.options
-		.filter((option) => !ids.has(option.index))
-		.every((option) => option.writeIn || /^Other \(write an answer\)$/i.test(option.label));
+	const extra = opened.options.filter((option) => !ids.has(option.index));
+	if (!extra.length) return true;
+	const [last] = extra;
+	return (
+		extra.length === 1 &&
+		last === opened.options.at(-1) &&
+		(last.writeIn === true || /^Other(?: \(write an answer\))?$/i.test(last.label))
+	);
 }
 
 /** codex's collapsed question summary: `? 1 question · 45s`. */

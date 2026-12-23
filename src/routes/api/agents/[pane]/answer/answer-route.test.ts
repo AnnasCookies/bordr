@@ -407,6 +407,27 @@ describe('answer route: codex questions', () => {
 		expect(result).toMatchObject({ chose: 'Local preview', outcome: 'accepted' });
 	});
 
+	it('answers the Codex 0.177.4 dialog with a trailing Other row', async () => {
+		const collapsed = '  ? 1 question\n    shift+← to answer';
+		const opened = CODEX_OPENED.replace('Other (write an answer)', 'Other').replace(
+			'enter submit   ctrl + ] skip\n  alt + ↓ main prompt',
+			'enter submit   ^] skip   shift+→ main prompt'
+		);
+		herdr.screens.push(collapsed, collapsed, opened, CODEX_IDLE);
+		expect(await answer(2)).toMatchObject({ chose: 'Local preview', outcome: 'accepted' });
+		expect(herdr.sent).toEqual([['shift+left'], ['down', 'enter']]);
+	});
+
+	it('refuses an unrelated extra choice before Other', async () => {
+		const opened = CODEX_OPENED.replace(
+			'3. Other (write an answer)',
+			'3. Production\n    4. Other'
+		);
+		herdr.screens.push(CODEX_COLLAPSED, CODEX_COLLAPSED, opened);
+		await expect(answer(2)).rejects.toMatchObject({ status: 409 });
+		expect(herdr.sent).toEqual([['alt+up']]);
+	});
+
 	it('still types the answer when nothing on screen is waiting to be opened', async () => {
 		herdr.screens.push(CODEX_IDLE, CODEX_IDLE);
 		const result = await answer(2);

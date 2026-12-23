@@ -32,13 +32,30 @@
 		const kind = tool.toLowerCase();
 		const path = str(args.file_path) || str(args.notebook_path) || str(args.path);
 		switch (kind) {
+			case 'exec':
+				return typeof args.input === 'string'
+					? { fields: [], code: { text: args.input, lang: 'javascript' } }
+					: null;
+			case 'apply_patch':
+				return typeof args.input === 'string'
+					? { fields: [], code: { text: args.input, lang: 'diff' } }
+					: null;
+			case 'exec_command':
+			case 'shell_command':
+			case 'shell':
 			case 'bash':
 				return {
 					fields:
 						str(args.description) || str(args.i)
 							? [{ k: 'why', v: str(args.description) || str(args.i) }]
 							: [],
-					code: { text: str(args.command), lang: 'bash' }
+					code: {
+						text: Array.isArray(args.command)
+							? args.command.join(' ')
+							: // An older call's plain-string arguments arrive as `input`.
+								str(args.command) || str(args.cmd) || str(args.input),
+						lang: 'bash'
+					}
 				};
 			case 'read': {
 				const range = [args.offset, args.limit].filter((n) => typeof n === 'number');

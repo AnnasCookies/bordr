@@ -1,7 +1,8 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
 	chmodSync,
+	mkdirSync,
 	mkdtempSync,
 	rmSync,
 	statSync,
@@ -134,6 +135,34 @@ describe('runtimeDir', () => {
 			rmSync(elsewhere, { recursive: true, force: true });
 		}
 	});
+});
+
+/** The script runs on the far machine, so it is run here against a home of its own. */
+describe.skipIf(process.platform === 'win32')('finding a codex transcript over ssh', () => {
+	const ID = '0b7a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d';
+
+	it.each([`rollout-2026-09-03T10-00-00-${ID}.jsonl`, `${ID}.jsonl`])(
+		'finds %s and nothing for another id',
+		async (name) => {
+			const { remoteTranscriptTail } = await import('./connections');
+			const day = join(base, '.codex', 'sessions', '2026', '09', '03');
+			mkdirSync(day, { recursive: true });
+			writeFileSync(join(day, name), 'the transcript\n');
+			const run = (id: string) => {
+				// Never answered: only the command handed to ssh is wanted.
+				void remoteTranscriptTail(MACHINE, 'codex', id, 1024);
+				const { args, child } = ssh.spawned.at(-1)!;
+				child.emit('exit', 1);
+				return spawnSync('sh', ['-c', args.at(-1)!], {
+					env: { HOME: base, PATH: process.env.PATH },
+					encoding: 'utf8',
+					timeout: 10_000
+				});
+			};
+			expect(run(ID)).toMatchObject({ status: 0, stdout: 'the transcript\n' });
+			expect(run('ffffffff-ffff-4fff-8fff-ffffffffffff')).toMatchObject({ status: 1, stdout: '' });
+		}
+	);
 });
 
 describe('ssh arguments', () => {

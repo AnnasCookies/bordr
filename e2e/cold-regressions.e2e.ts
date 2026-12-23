@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { codexAdapter } from '../src/lib/server/transcript/codex';
 import { pickerIdentity } from '../src/lib/picker-shortcut';
 
 test.beforeEach(({ page }) => {
@@ -97,7 +98,9 @@ async function fixture(
 			label: string;
 		}>,
 		extraBlocks: [] as unknown[],
+		followingBlocks: [] as unknown[],
 		userMessages: [] as string[],
+		rollout: '',
 		trees: 0,
 		selected: 1,
 		options: [
@@ -259,6 +262,7 @@ async function fixture(
 					pull: null,
 					model: 'fixture-model',
 					messages: [
+						...codexAdapter.parse(state.rollout),
 						...state.userMessages.map((text) => ({
 							role: 'user',
 							text,
@@ -282,7 +286,10 @@ async function fixture(
 									diffs: []
 								}
 							]
-						}
+						},
+						...(state.followingBlocks.length
+							? [{ role: 'assistant', text: '', tools: [], blocks: state.followingBlocks }]
+							: [])
 					],
 					subagents: state.children,
 					queue: [],
@@ -1022,6 +1029,8 @@ test('duplicate todo prose renders and numbered long diffs keep gutters aligned'
 	const plan = page.locator('summary').filter({ hasText: 'plan' }).first();
 	await plan.click();
 	await expect(page.getByText('Repeated task', { exact: true })).toHaveCount(4);
+	// The plan and the edit are consecutive calls, so they sit in one fold.
+	await page.locator('.transcript-rows details.group > summary').click();
 	const edit = page.locator('summary').filter({ hasText: 'fixture.ts' }).first();
 	await edit.click();
 	const numbered = page.locator('.numbered').first();
@@ -1847,6 +1856,7 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 	];
 	await openPane(page);
 	const rows = page.locator('.transcript-rows');
+	await rows.locator('details.group > summary').click();
 	const command = rows.locator('details.tool').filter({ hasText: 'long command' });
 	await command.locator('summary').click();
 	// How far the end of the code stops short of the button, scrolled all the way.
@@ -1872,6 +1882,116 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 		await expect(pre).toHaveCount(1);
 		expect(await pre.evaluate(gap)).toBeGreaterThanOrEqual(0);
 	}
+});
+
+test('a Codex command shows its own text and its output on a narrow phone', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 640 });
+	const state = await fixture(page, { showWork: true });
+	state.picker = false;
+	state.extraBlocks = [
+		{
+			kind: 'tool',
+			name: 'exec_command',
+			summary: 'git status',
+			input: { cmd: 'git status' },
+			result: { text: 'working tree clean', isError: false, truncatedLines: 0 },
+			diffs: []
+		}
+	];
+	await openPane(page);
+	await page.locator('.transcript-rows details.group > summary').click();
+	const tool = page.locator('details.tool').filter({ hasText: 'git status' }).first();
+	await tool.locator('summary').click({ timeout: 4000 });
+	await expect(tool.locator('.body')).toContainText('working tree clean');
+	await expect(tool.locator('.body')).toContainText('git status');
+});
+
+test('an image-only Codex prompt renders and expands on a phone', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 720 });
+	const state = await fixture(page, { compactImages: true });
+	state.picker = false;
+	state.rollout = JSON.stringify({
+		type: 'response_item',
+		payload: {
+			type: 'message',
+			role: 'user',
+			content: [
+				{
+					type: 'input_image',
+					image_url:
+						'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+				}
+			]
+		}
+	});
+	await openPane(page);
+	const photo = page.getByRole('img', { name: 'photo', exact: true });
+	await expect(photo).toBeVisible();
+	await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+	await photo.click();
+	await expect(page.locator('button.frame').filter({ has: photo })).toHaveAttribute(
+		'aria-expanded',
+		'true'
+	);
+});
+
+for (const bubbles of [true, false]) {
+	test(`consecutive tools fold inside a reply and across turns, bubbles ${bubbles}`, async ({
+		page
+	}) => {
+		const state = await fixture(page, {
+			showWork: true,
+			groupTools: true,
+			bubbles,
+			showThinking: false
+		});
+		state.picker = false;
+		const tool = (name: string) => ({
+			kind: 'tool',
+			name,
+			summary: name,
+			input: { command: name },
+			result: null,
+			diffs: []
+		});
+		state.extraBlocks = [
+			tool('Read'),
+			tool('Read'),
+			{ kind: 'text', text: 'Middle reply' },
+			tool('Single'),
+			{ kind: 'text', text: 'Last reply' },
+			tool('Edit'),
+			{ kind: 'thinking', text: 'hidden' }
+		];
+		state.followingBlocks = [tool('Next')];
+		await openPane(page);
+		const rows = page.locator('.transcript-rows');
+		const groups = rows.locator('details.group');
+		await expect(groups).toHaveCount(2, { timeout: 2500 });
+		await expect(groups.first().locator(':scope > summary')).toHaveText(/2\s+Read/);
+		await expect(groups.last().locator('details.tool')).toHaveCount(3);
+		await expect(rows.getByText('Middle reply', { exact: true })).toBeVisible();
+		await expect(rows.locator('details.tool').filter({ hasText: 'Single' })).toBeVisible();
+		await groups.first().locator(':scope > summary').click();
+		await expect(groups.first().locator('details.tool')).toHaveCount(2);
+	});
+}
+
+test('turning off grouping leaves adjacent Codex calls individually visible', async ({ page }) => {
+	const state = await fixture(page, { showWork: true, groupTools: false });
+	state.picker = false;
+	state.rollout = ['one', 'two']
+		.map((cmd) =>
+			JSON.stringify({
+				type: 'response_item',
+				payload: { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd }) }
+			})
+		)
+		.join('\n');
+	await openPane(page);
+	const rows = page.locator('.transcript-rows');
+	await expect(rows.locator('details.group')).toHaveCount(0);
+	await expect(rows.locator('details.tool:visible')).toHaveCount(3);
 });
 
 test('a refused send is reported on its own pane and not on the next one', async ({ page }) => {

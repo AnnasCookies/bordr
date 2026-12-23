@@ -1,9 +1,11 @@
 import { access, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Adapter, Message, ToolCall } from './types';
+import { toResult } from './claude';
+import { fromBlocks, type Adapter, type Block, type Message } from './types';
 
 interface ContentBlock {
+	image_url?: string;
 	type?: string;
 	text?: string;
 }
@@ -15,10 +17,13 @@ interface Payload {
 	name?: string;
 	arguments?: string;
 	call_id?: string;
+	input?: string;
+	output?: unknown;
 	action?: { command?: string[] };
 }
 
 interface Entry {
+	timestamp?: string;
 	type?: string;
 	payload?: Payload;
 }
@@ -52,17 +57,29 @@ function isInjectedContext(text: string): boolean {
 	);
 }
 
+/** A call's first question, the only one a card offers, and what names its answer. */
+interface Question {
+	ask: NonNullable<Message['ask']>;
+	id: string | null;
+	/** How many questions the call asked. */
+	count: number;
+}
+
 /** `{"questions":[{"title":"Which colour?","options":["Red","Green","Blue"]}]}` */
-function askFrom(payload: Payload): Message['ask'] | null {
+function askFrom(payload: Payload): Question | null {
 	if (typeof payload.arguments !== 'string') return null;
 	try {
 		const args = JSON.parse(payload.arguments) as {
-			questions?: Array<{ title?: string; options?: unknown[] }>;
+			questions?: Array<{ id?: unknown; title?: unknown; options?: unknown[] }>;
 		};
 		const first = args.questions?.[0];
-		if (!first?.title) return null;
+		if (typeof first?.title !== 'string' || !first.title) return null;
 		const options = (first.options ?? []).filter((o): o is string => typeof o === 'string');
-		return { question: first.title, options };
+		return {
+			ask: { question: first.title, options },
+			id: typeof first.id === 'string' ? first.id : null,
+			count: args.questions?.length ?? 1
+		};
 	} catch {
 		return null;
 	}
@@ -108,19 +125,64 @@ function answeredCalls(text: string): string[] {
 	});
 }
 
-function summarise(payload: Payload): string {
-	if (Array.isArray(payload.action?.command)) return payload.action.command.join(' ').slice(0, 80);
-	if (typeof payload.arguments === 'string') {
-		try {
-			const args = JSON.parse(payload.arguments) as Record<string, unknown>;
-			const first = args.command ?? args.path ?? args.file_path ?? args.query;
-			if (typeof first === 'string') return first.slice(0, 80);
-			if (Array.isArray(first)) return first.join(' ').slice(0, 80);
-		} catch {
-			return payload.arguments.slice(0, 80);
-		}
+// The async tool can acknowledge a question before the user answers it.
+// Answers are keyed by question id, and only the first question is on the card:
+// without an id, a call asking several cannot say which one was answered.
+function hasAnswers(output: unknown, { id, count }: Question): boolean {
+	try {
+		const value = typeof output === 'string' ? JSON.parse(output) : output;
+		const answers = value?.answers;
+		if (!answers || typeof answers !== 'object') return false;
+		const entries: unknown[] =
+			id !== null ? [answers[id]] : count === 1 ? Object.values(answers) : [];
+		return entries.some(
+			(entry) =>
+				!!entry &&
+				typeof entry === 'object' &&
+				'answers' in entry &&
+				Array.isArray(entry.answers) &&
+				entry.answers.some((a) => typeof a === 'string' && a.trim())
+		);
+	} catch {
+		return false;
 	}
-	return '';
+}
+
+const INLINE_IMAGE = /^data:image\/(?:png|jpeg|webp|gif|avif|bmp);base64,[a-z0-9+/]+={0,2}$/i;
+const MAX_IMAGE_CHARS = 6_000_000;
+
+function toolInput(payload: Payload): Record<string, unknown> | null {
+	if (Array.isArray(payload.action?.command)) return { command: payload.action.command.join(' ') };
+	if (typeof payload.input === 'string') return { input: payload.input };
+	if (typeof payload.arguments !== 'string') return null;
+	try {
+		const args = JSON.parse(payload.arguments);
+		if (args && typeof args === 'object' && !Array.isArray(args)) return args;
+	} catch {
+		// Older calls can carry a plain command instead of JSON.
+	}
+	return { input: payload.arguments };
+}
+
+function summarise(args: Record<string, unknown> | null): string {
+	if (!args) return '';
+	const named =
+		args.cmd ?? args.command ?? args.path ?? args.file_path ?? args.query ?? args.description;
+	const first = named ?? args.input;
+	const text = Array.isArray(first) ? first.join(' ') : typeof first === 'string' ? first : '';
+	// Only free-form input is wrapped: a named argument mentioning `cmd:` is what was run.
+	const wrapped = named == null ? wrappedCommand(text) : null;
+	return (wrapped ?? text).slice(0, 80).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Custom exec wraps the command in JavaScript; the complete source stays in the
+ * disclosure. Only the quote that opened the string can close it, and the
+ * closing one is not required: the slice can cut a long command off.
+ */
+function wrappedCommand(source: string): string | null {
+	const match = /\bcmd["']?\s*:\s*(["'`])((?:\\.|(?!\1)[^\\\n])+)/.exec(source.slice(0, 512));
+	return match ? match[2].replace(/\\(["'`\\])/g, '$1') : null;
 }
 
 /**
@@ -191,8 +253,9 @@ export const codexAdapter: Adapter = {
 
 	parse(jsonl: string): Message[] {
 		const messages: Message[] = [];
+		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
 		/** Each question asked, by its call, so a later reply can retire it. */
-		const asked = new Map<string, Message>();
+		const asked = new Map<string, Question & { message: Message }>();
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -208,47 +271,117 @@ export const codexAdapter: Adapter = {
 			if (entry.type !== 'response_item') continue;
 			const payload = entry.payload;
 			if (!payload) continue;
+			const at = Date.parse(entry.timestamp ?? '') || 0;
 
 			if (payload.type === 'message') {
 				const role = payload.role;
 				if (role !== 'user' && role !== 'assistant') continue; // developer = scaffolding
-				const text = (payload.content ?? [])
-					.filter((b) => b.type && TEXT_TYPES.has(b.type) && b.text)
+				if (!Array.isArray(payload.content)) continue;
+				const text = payload.content
+					.filter((b) => b?.type && TEXT_TYPES.has(b.type) && typeof b.text === 'string')
 					.map((b) => b.text as string)
 					.join('\n\n');
-				if (!text.trim()) continue;
+				if (role === 'user' && payload.content.some((b) => b?.type === 'input_image')) {
+					const blocks: Block[] = [];
+					for (const part of payload.content) {
+						if (part?.type === 'input_image') {
+							const src = part.image_url;
+							if (typeof src === 'string' && INLINE_IMAGE.test(src)) {
+								blocks.push({ kind: 'image', src, caption: '' });
+							} else {
+								blocks.push({ kind: 'text', text: '[Image unavailable]' });
+							}
+						} else if (part?.type && TEXT_TYPES.has(part.type) && typeof part.text === 'string') {
+							if (!/^<\/?image(?:\s[^>]*)?>$/i.test(part.text.trim()))
+								blocks.push({ kind: 'text', text: part.text });
+						}
+					}
+					messages.push(fromBlocks(role, blocks, undefined, at));
+					continue;
+				}
 				if (role === 'user') {
 					for (const callId of answeredCalls(text)) {
 						const question = asked.get(callId);
-						if (question) delete question.ask;
+						if (question) delete question.message.ask;
 					}
 				}
-				if (role === 'user' && isInjectedContext(text)) continue;
-				messages.push({ role, text, tools: [] });
+				if (!text.trim() || (role === 'user' && isInjectedContext(text))) continue;
+				messages.push(
+					role === 'assistant'
+						? fromBlocks(role, [{ kind: 'text', text }], undefined, at)
+						: { role, text, tools: [], ...(at ? { at } : {}) }
+				);
 				continue;
 			}
 
-			// Tool activity attaches to the preceding assistant turn so the
-			// UI can fold it behind "show the work", as it does for Claude.
-			if (payload.type && /function_call|local_shell_call|custom_tool_call/.test(payload.type)) {
-				const tool: ToolCall = {
-					name: payload.name ?? (payload.action?.command ? 'shell' : 'tool'),
-					summary: summarise(payload)
-				};
-				// request_user_input(_async) carries the question and options;
-				// the phone turns it into a card and types the answer back.
-				const ask = /request_user_input/.test(tool.name) ? askFrom(payload) : null;
-				if (ask) {
-					tool.summary = ask.question;
-					const question: Message = { role: 'assistant', text: '', tools: [tool], ask };
-					messages.push(question);
-					if (payload.call_id) asked.set(payload.call_id, question);
-					continue;
+			if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+				const id = payload.call_id;
+				if (!id) continue;
+				const question = asked.get(id);
+				if (question && hasAnswers(payload.output, question)) {
+					delete question.message.ask;
 				}
-				const last = messages.at(-1);
-				if (last?.role === 'assistant') last.tools.push(tool);
-				else messages.push({ role: 'assistant', text: '', tools: [tool] });
+				const tool = pending.get(id);
+				if (!tool) continue; // The call may be outside the tail we read.
+				const result = toResult({ content: payload.output });
+				result.isError = /^Process exited with code -?[1-9]\d*$/m.test(result.text);
+				tool.result = result;
+				pending.delete(id);
+				continue;
 			}
+			if (
+				payload.type !== 'function_call' &&
+				payload.type !== 'local_shell_call' &&
+				payload.type !== 'custom_tool_call'
+			)
+				continue;
+
+			const name =
+				typeof payload.name === 'string'
+					? payload.name
+					: payload.action?.command
+						? 'shell'
+						: 'tool';
+			const question = /request_user_input/.test(name) ? askFrom(payload) : null;
+			const ask = question?.ask;
+			const input = toolInput(payload);
+			const summary = ask?.question ?? summarise(input);
+			const tool: Extract<Block, { kind: 'tool' }> = {
+				kind: 'tool',
+				name,
+				summary,
+				input,
+				result: null,
+				diffs: []
+			};
+			if (payload.call_id) pending.set(payload.call_id, tool);
+			const last = messages.at(-1);
+			if (ask || last?.role !== 'assistant' || !last.blocks || last.ask) {
+				const message = fromBlocks('assistant', [tool], ask, at);
+				if (question && payload.call_id) asked.set(payload.call_id, { ...question, message });
+				messages.push(message);
+			} else {
+				last.blocks.push(tool);
+				last.tools.push({ name, summary });
+			}
+		}
+		// The image budget goes to the newest pictures: paging back through
+		// history must not turn the photo just sent into a placeholder.
+		let imageBudget = MAX_IMAGE_CHARS;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const m = messages[i];
+			if (!m.blocks?.some((b) => b.kind === 'image')) continue;
+			let dropped = false;
+			const blocks = m.blocks.map((b): Block => {
+				if (b.kind !== 'image') return b;
+				if (b.src.length <= imageBudget) {
+					imageBudget -= b.src.length;
+					return b;
+				}
+				dropped = true;
+				return { kind: 'text', text: '[Image unavailable]' };
+			});
+			if (dropped) messages[i] = { ...m, ...fromBlocks(m.role, blocks, m.ask, m.at) };
 		}
 		return messages;
 	}

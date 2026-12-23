@@ -610,7 +610,8 @@ function sessionFileScript(agent: string, sessionId: string, read: string): stri
 	// Only the harnesses whose on-disk layout bordr knows.
 	const globs: Record<string, string> = {
 		claude: '"$HOME"/.claude/projects/*/"$ID".jsonl',
-		codex: '"$HOME"/.codex/sessions/*/*/*/"$ID".jsonl'
+		codex:
+			'"$HOME"/.codex/sessions/*/*/*/rollout-*-"$ID".jsonl "$HOME"/.codex/sessions/*/*/*/"$ID".jsonl'
 	};
 	// herdr-core names codex, omp and pi sessions by their file, found from the
 	// agent's own process on that machine: only those session folders are read.

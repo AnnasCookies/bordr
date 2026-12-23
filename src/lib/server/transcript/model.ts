@@ -11,10 +11,11 @@ import { createInterface } from 'node:readline';
  * it works on the machine it was written against and returns nothing, or
  * something else entirely, on anybody else's.
  *
- * Both harnesses record the model in the transcript, structurally:
+ * These harnesses record the model in the transcript, structurally:
  *
  *   Claude Code  every assistant entry carries `message.model`
  *                → "claude-opus-5"
+ *   Codex        turn_context.payload.model
  *   omp          a `model_change` entry each time it is set or switched
  *                → "openai-codex/gpt-5.6-sol"
  *
@@ -62,15 +63,16 @@ export function parseModel(jsonl: string): string {
 			type?: string;
 			model?: unknown;
 			modelId?: unknown;
+			payload?: { model?: unknown };
 			message?: { model?: unknown; role?: string };
 		};
 
 		if (entry.isSidechain === true) continue;
 
-		// omp: an entry whose whole purpose is to record the change.
-		const changed = entry.modelId ?? entry.model;
+		const changed =
+			entry.type === 'turn_context' ? entry.payload?.model : (entry.modelId ?? entry.model);
 		if (
-			entry.type === 'model_change' &&
+			(entry.type === 'turn_context' || entry.type === 'model_change') &&
 			typeof changed === 'string' &&
 			changed &&
 			!isPlaceholder(changed)
