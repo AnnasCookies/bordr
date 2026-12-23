@@ -215,6 +215,34 @@ describe('a question codex parked behind more than the window', () => {
 		expect(detail.status).toBe('blocked');
 	});
 
+	/** The parsed dialog keeps one row of a question that wraps, and the page must know it as the same card. */
+	it('says which question an opened dialog is, only when all of it is on screen', async () => {
+		const [title, options] = [
+			'Where will you test Sera? The staging site needs a deploy first, so pick with care.',
+			['Staging', 'Local']
+		];
+		await local('codex', question.replace('Where will you test Sera?', title) + '\n');
+		const dialog = (rows: string[]) =>
+			[
+				...rows.map((row) => `  ${row}`),
+				'',
+				'  › 1. Staging',
+				'    2. Local',
+				'    3. Other (write an answer)',
+				'',
+				'  enter submit   ctrl + ] skip'
+			].join('\n');
+		fixture.visible = dialog([title.slice(0, 48), title.slice(49)]);
+		const wrapped = (await read()).picker;
+		expect(wrapped?.question).not.toBe(title);
+		expect(wrapped?.openedFrom).toEqual({ question: title, answers: options });
+		// Another question with the same answers, whose words the pending one contains.
+		fixture.visible = dialog(['Where will you test Sera?']);
+		const other = (await read()).picker;
+		expect(other?.question).toBe('Where will you test Sera?');
+		expect(other?.openedFrom).toBeUndefined();
+	});
+
 	it('offers nothing from further back once the screen no longer shows it', async () => {
 		await local('codex', transcript);
 		fixture.visible = '› Ask Codex to do anything';

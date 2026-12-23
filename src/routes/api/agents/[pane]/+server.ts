@@ -35,7 +35,13 @@ import {
 import { listSubagents } from '#lib/server/transcript/subagents.js';
 import { parseQueue, type QueuedPrompt } from '#lib/server/transcript/queue.js';
 import { latestModel, parseModel } from '#lib/server/transcript/model.js';
-import { findPendingAsk, menuFooter, parsePicker, suggestionFrom } from '#lib/server/picker.js';
+import {
+	findPendingAsk,
+	menuFooter,
+	parsePicker,
+	sameOpenedQuestion,
+	suggestionFrom
+} from '#lib/server/picker.js';
 import { piSessionEnded } from '#lib/server/transcript/pi.js';
 import { resolveLocalTranscript } from '#lib/server/transcript/resolve.js';
 import { extractStatusLines } from '#lib/server/status.js';
@@ -43,6 +49,8 @@ import { extractActivity } from '#lib/server/activity.js';
 import { piScreenWorking, piTranscriptSettled, piStatusDiagnostic } from '#lib/server/pi-status.js';
 import { stripAnsi } from '#lib/ansi.js';
 import { cleanSnapshot } from '#lib/server/snapshot.js';
+import { fingerprint, trace, tracing } from '#lib/server/trace.js';
+import { pickerIdentity } from '#lib/picker-shortcut.js';
 import type { AgentDetail, Message } from '#lib/types.js';
 import type { RequestHandler } from './$types';
 
@@ -115,6 +123,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			? Math.min(requested, MAX_TAIL_BYTES)
 			: DEFAULT_TAIL_BYTES;
 
+	const started = performance.now();
 	let raw: Awaited<ReturnType<typeof rawAgent>>;
 	let visible: string;
 	let summary: ReturnType<typeof toSummary>;
@@ -145,6 +154,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	// prompts, but slash-command selectors (/model and friends) sit in
 	// status 'unknown' (herdr's model_picker_menu rule) yet are equally
 	// tappable. Any picker on screen is answerable.
+	const screenAt = performance.now();
 	const picker = parsePicker(visible);
 
 	/**
@@ -374,7 +384,13 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 					const lines = furtherQuestions ? await furtherQuestions().catch(() => null) : null;
 					return lines === null ? null : adapter.parse(lines);
 				});
+	if (picker && transcriptPicker?.question && sameOpenedQuestion(transcriptPicker, picker, visible))
+		picker.openedFrom = {
+			question: transcriptPicker.question,
+			answers: transcriptPicker.options.map((o) => o.label)
+		};
 	const effectivePicker = picker ?? transcriptPicker;
+	const builtAt = performance.now();
 	const reportedStatus =
 		effectivePicker && summary.status !== 'blocked' ? 'blocked' : summary.status;
 	const effectiveStatus = reportedStatus;
@@ -441,7 +457,20 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		etag,
 		'cache-control': 'private, no-cache'
 	};
-	if (request?.headers.get('if-none-match') === etag) {
+	const notModified = request?.headers.get('if-none-match') === etag;
+	if (tracing())
+		trace('detail', {
+			pane: params.pane,
+			agent: summary.agent,
+			status: effectiveStatus,
+			picker: fingerprint(pickerIdentity(effectivePicker)),
+			from: picker ? 'screen' : transcriptPicker ? 'transcript' : '',
+			screenMs: Math.round(screenAt - started),
+			restMs: Math.round(builtAt - screenAt),
+			totalMs: Math.round(performance.now() - started),
+			bytes: notModified ? 0 : Buffer.byteLength(body)
+		});
+	if (notModified) {
 		return new Response(null, { status: 304, headers });
 	}
 	return new Response(body, {
