@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { pickerIdentity } from '../src/lib/picker-shortcut';
 
 test.beforeEach(({ page }) => {
@@ -106,6 +106,8 @@ async function fixture(
 			{ index: 3, label: 'Other', writeIn: true }
 		],
 		picker: true,
+		/** A snapshot-rendered pane, the only kind that offers scrollback. */
+		degraded: 'none',
 		question: 'Choose a fixture',
 		keys: [] as string[][],
 		answers: [] as {
@@ -288,7 +290,7 @@ async function fixture(
 					statusLines: [],
 					statusAnsi: [],
 					statusRows: [],
-					degraded: 'none',
+					degraded: state.degraded,
 					degradedReason: null,
 					hasMore: false,
 					activity: null,
@@ -1870,6 +1872,111 @@ test('a line that reaches the edge scrolls clear of the copy button', async ({ p
 		await expect(pre).toHaveCount(1);
 		expect(await pre.evaluate(gap)).toBeGreaterThanOrEqual(0);
 	}
+});
+
+test('a refused send is reported on its own pane and not on the next one', async ({ page }) => {
+	const state = await fixture(page);
+	state.picker = false;
+	state.promptStatus = 409;
+	await openPane(page);
+	const composer = page.locator('textarea').first();
+	await composer.fill('refused fixture send');
+	await composer.press('Control+Enter');
+	const notice = page.getByRole('status').filter({ hasText: 'Not confirmed yet' });
+	await expect(notice).toBeVisible();
+	await openPane(page, 'b');
+	await expect(notice).toHaveCount(0);
+});
+
+const failedReads: [string, (route: Route) => Promise<void>][] = [
+	['drops', (route) => route.abort()],
+	['is refused', (route) => route.fulfill({ status: 503, json: { message: 'fixture outage' } })],
+	['arrives cut short', (route) => route.fulfill({ contentType: 'application/json', body: '{' })]
+];
+for (const [how, reply] of failedReads) {
+	test(`a question re-read that ${how} says nothing was sent`, async ({ page }) => {
+		const state = await fixture(page);
+		await openPane(page);
+		await focusPage(page);
+		let failing = true;
+		// Only the re-read before an answer: the page's own loads carry `?bytes=`.
+		await page.route(/\/api\/agents\/a$/, (route) => (failing ? reply(route) : route.fallback()));
+		const notice = page.getByRole('status').filter({ hasText: 'Nothing was sent' });
+		// Pressed until it takes: a detail refresh landing mid-read drops that press.
+		await expect(async () => {
+			await page.keyboard.press('Enter');
+			await expect(notice).toHaveText('Could not read the question again. Nothing was sent.', {
+				timeout: 1000
+			});
+		}).toPass();
+		expect(state.answers).toEqual([]);
+		// The retry that lands must not leave that notice over an answer that did go.
+		failing = false;
+		await expect(async () => {
+			if (state.answers.length === 0) await page.keyboard.press('Enter');
+			await expect.poll(() => state.answers.length, { timeout: 1000 }).toBe(1);
+		}).toPass();
+		await expect(notice).toHaveCount(0);
+	});
+}
+
+test('a question re-read left behind does not hold the next pane up on its body', async ({
+	page
+}) => {
+	const state = await fixture(page);
+	await openPane(page);
+	await focusPage(page);
+	// A route can only reply whole, so pane a's reply is built in the page: headers
+	// when asked for, then a body that never ends.
+	await page.evaluate(() => {
+		const real = window.fetch;
+		window.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) =>
+				input === '/api/agents/a'
+					? new Promise<Response>((resolve) => {
+							Object.assign(window, {
+								sendHeaders: () => resolve(new Response(new ReadableStream()))
+							});
+						})
+					: real(input, init),
+			real
+		);
+	});
+	await page.keyboard.press('Enter');
+	await page.waitForFunction(() => 'sendHeaders' in window);
+	await openPane(page, 'b');
+	await focusPage(page);
+	await page.evaluate(() => (window as Window & { sendHeaders?: () => void }).sendHeaders?.());
+	await page.keyboard.press('ArrowDown');
+	await expect.poll(() => state.keyPanes).toEqual(['b']);
+	expect(state.answers).toEqual([]);
+});
+
+test('an unconfirmed send leaves the scrollback open on another pane alone', async ({ page }) => {
+	const state = await fixture(page);
+	state.picker = false;
+	state.degraded = 'snapshot';
+	state.promptStatus = 504;
+	let release!: () => void;
+	state.promptDelay = new Promise((resolve) => (release = resolve));
+	await openPane(page);
+	const composer = page.locator('textarea').first();
+	await composer.fill('slow fixture send');
+	await composer.press('Control+Enter');
+	await expect.poll(() => state.promptCalls.length).toBe(1);
+	await openPane(page, 'b');
+	await page.getByRole('button', { name: 'Load scrollback' }).click();
+	const live = page.getByRole('button', { name: 'Back to live view' });
+	await expect(live).toBeVisible();
+	release();
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => JSON.parse(localStorage.getItem('bordr-pending:a') ?? '[]')[0]?.state as string
+			)
+		)
+		.toBe('unconfirmed');
+	await expect(live).toBeVisible();
 });
 
 for (const [name, target, path] of [
