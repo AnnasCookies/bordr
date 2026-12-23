@@ -192,7 +192,7 @@ it('keeps the default Codex window when three recent prompts already fit', async
 	expect(detail.hasMore).toBe(true);
 });
 
-it('never shows a Codex prompt that "Load earlier" would take away', async () => {
+describe('a Codex prompt that "Load earlier" would take away', () => {
 	const prompt = (text: string) =>
 		JSON.stringify({
 			type: 'response_item',
@@ -201,22 +201,29 @@ it('never shows a Codex prompt that "Load earlier" would take away', async () =>
 	const event = (size: number) => JSON.stringify({ type: 'event_msg', pad: 'x'.repeat(size) });
 	// Three times the default window lands inside the 3.3 MB event, so the
 	// automatic wider read doubles past the 4 MiB the first manual step asks for.
-	await local(
-		'codex',
+	const recent = [
+		...Array.from({ length: 28 }, () => event(10)),
+		event(3_300_000),
+		prompt('second')
+	];
+	const lines = (...all: string[]) => all.join('\n') + '\n';
+	/** "first" and all after it, exactly the first manual step long: that read drops its first line. */
+	const aligned = (pad: number) => lines(prompt('first'), event(pad), ...recent);
+
+	it.each([
+		['past the first step', lines(event(2_100_000), prompt('first'), event(1_600_000), ...recent)],
 		[
-			event(2_100_000),
-			prompt('first'),
-			event(1_600_000),
-			...Array.from({ length: 28 }, () => event(10)),
-			event(3_300_000),
-			prompt('second')
-		].join('\n') + '\n'
-	);
-	const prompts = async (mebibytes: number) =>
-		(await read('fixture', mebibytes * 1_048_576)).messages.map((m) => m.text);
-	const shown = await prompts(1);
-	expect(shown).toContain('second');
-	for (const step of [4, 16]) expect(await prompts(step)).toEqual(expect.arrayContaining(shown));
+			'exactly at the first step',
+			lines(event(2_500_000)) + aligned(4 * 1_048_576 - Buffer.byteLength(aligned(0)))
+		]
+	])('is not shown when it sits %s', async (_, transcript) => {
+		await local('codex', transcript);
+		const prompts = async (mebibytes: number) =>
+			(await read('fixture', mebibytes * 1_048_576)).messages.map((m) => m.text);
+		const shown = await prompts(1);
+		expect(shown).toContain('second');
+		for (const step of [4, 16]) expect(await prompts(step)).toEqual(expect.arrayContaining(shown));
+	});
 });
 
 describe('a wider Codex read that goes wrong', () => {
