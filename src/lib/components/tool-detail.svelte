@@ -41,6 +41,7 @@
 					? { fields: [], code: { text: args.input, lang: 'diff' } }
 					: null;
 			case 'exec_command':
+			case 'shell_command':
 			case 'shell':
 			case 'bash':
 				return {
@@ -51,7 +52,8 @@
 					code: {
 						text: Array.isArray(args.command)
 							? args.command.join(' ')
-							: str(args.command) || str(args.cmd),
+							: // An older call's plain-string arguments arrive as `input`.
+								str(args.command) || str(args.cmd) || str(args.input),
 						lang: 'bash'
 					}
 				};
