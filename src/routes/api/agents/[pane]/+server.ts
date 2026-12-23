@@ -120,17 +120,24 @@ async function conversationWindow(
 		first.partial &&
 		messages.filter((m) => m.role === 'user').length < 3
 	) {
-		const wider = await read(3 * DEFAULT_TAIL_BYTES).catch(() => null);
-		// The first read can already reach further back than asked (the tail
-		// reader grows until it has whole lines), so keep whichever holds more.
-		// The wider one can grow too: past the first manual step (4 MiB), "Load
-		// earlier" would then show less than was already on screen.
-		if (
-			wider &&
-			wider.text.length > first.text.length &&
-			Buffer.byteLength(wider.text) <= 4 * DEFAULT_TAIL_BYTES
-		)
-			return { ...wider, messages: adapter.parse(wider.text) };
+		// The wider read is extra: whatever goes wrong with it, the first stands.
+		try {
+			const wider = await read(3 * DEFAULT_TAIL_BYTES);
+			// The first read can already reach further back than asked (the tail
+			// reader grows until it has whole lines), so keep whichever holds more.
+			// The wider one can grow too: past the first manual step (4 MiB), "Load
+			// earlier" would then show less than was already on screen.
+			if (
+				wider &&
+				wider.text.length > first.text.length &&
+				Buffer.byteLength(wider.text) <= 4 * DEFAULT_TAIL_BYTES
+			)
+				return { ...wider, messages: adapter.parse(wider.text) };
+		} catch (e) {
+			// The code or name only: an error's message can quote the transcript.
+			const cause = e instanceof Error ? ('code' in e ? String(e.code) : e.name) : typeof e;
+			console.warn(`bordr: could not widen a ${agent} conversation: ${cause}`);
+		}
 	}
 	return { ...first, messages };
 }

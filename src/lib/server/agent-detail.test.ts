@@ -3,13 +3,16 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentDetail } from '#lib/types.js';
+import { codexAdapter } from './transcript/codex';
 
 const fixture = vi.hoisted(() => ({
 	raw: {} as Record<string, unknown>,
 	visible: '',
 	tail: '',
 	head: '',
-	questions: ''
+	questions: '',
+	/** Fails any read wider than the default window. */
+	widerFails: false
 }));
 vi.mock('#lib/server/herdr/index.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/herdr/index.js')>()),
@@ -31,7 +34,10 @@ vi.mock('#lib/server/herdr/connections.js', () => ({
 		_session: string,
 		_bytes: number,
 		head = false
-	) => (head ? fixture.head : fixture.tail.slice(-_bytes)),
+	) => {
+		if (fixture.widerFails && _bytes > 1_048_576) throw new Error('fixture read failure');
+		return head ? fixture.head : fixture.tail.slice(-_bytes);
+	},
 	remoteQuestionLines: async () => fixture.questions
 }));
 import { GET } from '../../routes/api/agents/[pane]/+server';
@@ -40,6 +46,8 @@ import { enrichAgents, resetScreenCache } from './enrich';
 
 const dirs: string[] = [];
 afterEach(async () => {
+	fixture.widerFails = false;
+	vi.restoreAllMocks();
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 async function read(pane = 'fixture', bytes = 1024): Promise<AgentDetail> {
@@ -209,6 +217,60 @@ it('never shows a Codex prompt that "Load earlier" would take away', async () =>
 	const shown = await prompts(1);
 	expect(shown).toContain('second');
 	for (const step of [4, 16]) expect(await prompts(step)).toEqual(expect.arrayContaining(shown));
+});
+
+describe('a wider Codex read that goes wrong', () => {
+	const message = (role: string, text: string) =>
+		JSON.stringify({
+			type: 'response_item',
+			payload: { type: 'message', role, content: [{ type: 'input_text', text }] }
+		});
+	const busy = Array.from({ length: 100 }, () =>
+		JSON.stringify({ type: 'event_msg', pad: 'x'.repeat(12000) })
+	);
+	/** A first window holding one recent prompt, and more than a window before it. */
+	const transcript = (older: string) =>
+		[older, ...busy, message('user', 'recent')].join('\n') + '\n';
+	async function shown(pane: string) {
+		const detail = await read(pane, 1_048_576);
+		expect(detail.degraded).toBe('none');
+		return { texts: detail.messages.map((m) => m.text), hasMore: detail.hasMore };
+	}
+
+	it('keeps the recent conversation when the wider read is rejected', async () => {
+		await local('codex', '');
+		fixture.raw.pane_id = 'remote~fixture';
+		fixture.tail = transcript(message('user', 'older'));
+		fixture.widerFails = true;
+		vi.spyOn(console, 'warn').mockImplementation(() => {});
+		expect(await shown('remote~fixture')).toEqual({ texts: ['recent'], hasMore: true });
+	});
+
+	it('keeps it when the wider parse throws, without logging the transcript', async () => {
+		await local('codex', transcript(message('user', 'older')));
+		const parse = codexAdapter.parse;
+		vi.spyOn(codexAdapter, 'parse').mockImplementation((jsonl) => {
+			if (jsonl.includes('older')) throw new TypeError('older');
+			return parse(jsonl);
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		expect(await shown('fixture')).toEqual({ texts: ['recent'], hasMore: true });
+		expect(warn.mock.calls).toEqual([['bordr: could not widen a codex conversation: TypeError']]);
+	});
+
+	it('keeps it beside an older malformed question', async () => {
+		const question = JSON.stringify({
+			type: 'response_item',
+			payload: {
+				type: 'function_call',
+				name: 'request_user_input_async',
+				call_id: 'call_1',
+				arguments: JSON.stringify({ questions: [{ title: 5, options: ['Red'] }] })
+			}
+		});
+		await local('codex', transcript(question));
+		expect((await shown('fixture')).texts).toContain('recent');
+	});
 });
 
 it('shows a quiet Codex welcome only while the idle screen contains no real output', async () => {
