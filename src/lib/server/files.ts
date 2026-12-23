@@ -1,5 +1,5 @@
 import { env } from '#lib/server/env.js';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize, relative, resolve, sep } from 'node:path';
 
@@ -197,6 +197,33 @@ export function listDirectory(absolute: string): Entry[] {
  */
 export function uploadsDir(): string {
 	return join(env.BORDR_DATA_DIR || join(process.cwd(), '.data'), 'uploads');
+}
+
+const KEEP_UPLOAD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Nothing else ever deletes an upload, and the agent has read it within
+ * seconds of arrival. A week is generous for "I want to look at that again".
+ *
+ * Called both on local sends and on Android shares, because a user who always
+ * sends to remote panes never enters the image route's local branch.
+ */
+export function pruneOldUploads(dir: string): void {
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return;
+	}
+	const cutoff = Date.now() - KEEP_UPLOAD_MS;
+	for (const name of names) {
+		const path = join(dir, name);
+		try {
+			if (statSync(path).mtimeMs < cutoff) unlinkSync(path);
+		} catch {
+			// Already gone, or not ours to remove; either way not worth failing an upload over.
+		}
+	}
 }
 
 /**

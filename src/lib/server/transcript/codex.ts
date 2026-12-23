@@ -14,6 +14,7 @@ interface Payload {
 	content?: ContentBlock[];
 	name?: string;
 	arguments?: string;
+	call_id?: string;
 	action?: { command?: string[] };
 }
 
@@ -65,6 +66,46 @@ function askFrom(payload: Payload): Message['ask'] | null {
 	} catch {
 		return null;
 	}
+}
+
+const QUESTION_REPLY =
+	/^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/;
+
+/**
+ * The calls whose question a reply answers.
+ *
+ * codex 0.155 records the answer to a parked question as a user message of
+ * its own, naming the question as `[tool, call_id, index]`:
+ * `<send_user_message_question_reply>[{"answer":"Red","questionItemId":
+ * "[\"request_user_input_async\",\"call_1\",0]"}]</send_user_message_question_reply>`.
+ * Being one lone wrapper it is hidden as scaffolding, so without this the
+ * question it answers stayed "pending" for as long as it was in the window.
+ * Only index 0 counts: `askFrom` offers a call's first question alone.
+ */
+function answeredCalls(text: string): string[] {
+	const reply = QUESTION_REPLY.exec(text.trim());
+	if (!reply) return [];
+	let items: unknown;
+	try {
+		items = JSON.parse(reply[1]);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(items)) return [];
+	return items.flatMap((item: unknown) => {
+		if (typeof item !== 'object' || item === null || !('questionItemId' in item)) return [];
+		const id = item.questionItemId;
+		if (typeof id !== 'string') return [];
+		let parts: unknown;
+		try {
+			parts = JSON.parse(id);
+		} catch {
+			return [];
+		}
+		if (!Array.isArray(parts)) return [];
+		const [, callId, index] = parts;
+		return typeof callId === 'string' && index === 0 ? [callId] : [];
+	});
 }
 
 function summarise(payload: Payload): string {
@@ -150,6 +191,8 @@ export const codexAdapter: Adapter = {
 
 	parse(jsonl: string): Message[] {
 		const messages: Message[] = [];
+		/** Each question asked, by its call, so a later reply can retire it. */
+		const asked = new Map<string, Message>();
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -174,6 +217,12 @@ export const codexAdapter: Adapter = {
 					.map((b) => b.text as string)
 					.join('\n\n');
 				if (!text.trim()) continue;
+				if (role === 'user') {
+					for (const callId of answeredCalls(text)) {
+						const question = asked.get(callId);
+						if (question) delete question.ask;
+					}
+				}
 				if (role === 'user' && isInjectedContext(text)) continue;
 				messages.push({ role, text, tools: [] });
 				continue;
@@ -191,7 +240,9 @@ export const codexAdapter: Adapter = {
 				const ask = /request_user_input/.test(tool.name) ? askFrom(payload) : null;
 				if (ask) {
 					tool.summary = ask.question;
-					messages.push({ role: 'assistant', text: '', tools: [tool], ask });
+					const question: Message = { role: 'assistant', text: '', tools: [tool], ask };
+					messages.push(question);
+					if (payload.call_id) asked.set(payload.call_id, question);
 					continue;
 				}
 				const last = messages.at(-1);

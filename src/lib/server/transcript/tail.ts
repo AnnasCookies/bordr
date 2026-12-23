@@ -1,4 +1,6 @@
+import { createReadStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
 
 /** Enough for the ~80 messages first paint renders, ~15x cheaper than the file. */
 export const DEFAULT_TAIL_BYTES = 1_048_576;
@@ -140,4 +142,43 @@ export async function readTranscriptHead(path: string, maxBytes: number): Promis
 	} finally {
 		await handle.close();
 	}
+}
+
+/**
+ * The transcript lines that can ask a tool question or answer one: codex's
+ * `request_user_input` calls, the replies that answer them (which name the
+ * tool), and every user message. `grep -E` takes the same pattern on another
+ * machine, so it stays to what both understand.
+ */
+export const QUESTION_LINE_PATTERN = 'request_user_input|"role":"user"';
+
+/** Room for many questions and the messages between them; the newest are kept. */
+export const QUESTION_LINES_BYTES = 4 * 1_048_576;
+
+/**
+ * Only the question lines of the last `MAX_TAIL_BYTES` of a transcript.
+ *
+ * codex 0.155 parks a question and keeps working, so it can sit far behind
+ * the window the conversation reads (3.4 MB of tool output followed one on
+ * 2026-12-23). Streamed rather than read whole: of a 64 MB stretch only these
+ * few lines are kept.
+ */
+export async function readQuestionLines(path: string): Promise<string> {
+	const info = await stat(path);
+	const pattern = new RegExp(QUESTION_LINE_PATTERN);
+	const kept: string[] = [];
+	let keptBytes = 0;
+	const lines = createInterface({
+		input: createReadStream(path, { start: Math.max(0, info.size - MAX_TAIL_BYTES) }),
+		crlfDelay: Infinity
+	});
+	for await (const line of lines) {
+		if (!pattern.test(line)) continue;
+		kept.push(line);
+		keptBytes += Buffer.byteLength(line) + 1;
+		while (keptBytes > QUESTION_LINES_BYTES && kept.length > 1) {
+			keptBytes -= Buffer.byteLength(kept.shift() ?? '') + 1;
+		}
+	}
+	return kept.join('\n');
 }
