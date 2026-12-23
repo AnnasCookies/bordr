@@ -115,3 +115,22 @@ it('reports a failed remote check without treating it as a bad folder', async ()
 	await expect(remoteFolder(machine, 'repo')).rejects.toBe(failure);
 	expect(call).toHaveBeenCalledTimes(1);
 });
+
+const answer = (text: string) => ({ code: 0, stdout: Buffer.from(text).toString('base64') });
+
+it('refuses a home that is the whole disk', async () => {
+	call.mockResolvedValueOnce(answer('/\0/etc'));
+	await expect(remoteFolder(machine, '/etc')).rejects.toMatchObject({ status: 503 });
+});
+
+it('asks PowerShell when the shell that answers is Git Bash or Cygwin', async () => {
+	call.mockResolvedValueOnce({ code: 42, stdout: '' });
+	call.mockResolvedValueOnce(answer(`${windowsHome}\0${windowsHome}`));
+	await expect(remoteFolder(machine, '')).resolves.toBe(String.raw`C:\Users\Sam`);
+	expect(call).toHaveBeenCalledTimes(2);
+});
+
+it.each(['timed_out', 'truncated'])('does not trust a folder check that was %s', async (flag) => {
+	call.mockResolvedValueOnce({ ...answer('/home/u\0/home/u'), [flag]: true });
+	await expect(remoteFolder(machine, '')).rejects.toMatchObject({ status: 503 });
+});
