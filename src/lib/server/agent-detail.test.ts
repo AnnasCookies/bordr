@@ -12,7 +12,8 @@ const fixture = vi.hoisted(() => ({
 	head: '',
 	questions: '',
 	/** Fails any read wider than the default window. */
-	widerFails: false
+	widerFails: false,
+	imagesAsked: [] as Array<{ machine: string; paths: string[] }>
 }));
 vi.mock('#lib/server/herdr/index.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/herdr/index.js')>()),
@@ -38,7 +39,11 @@ vi.mock('#lib/server/herdr/connections.js', () => ({
 		if (fixture.widerFails && _bytes > 1_048_576) throw new Error('fixture read failure');
 		return head ? fixture.head : fixture.tail.slice(-_bytes);
 	},
-	remoteQuestionLines: async () => fixture.questions
+	remoteQuestionLines: async () => fixture.questions,
+	remoteImages: async (machine: { id: string }, paths: string[]) => {
+		fixture.imagesAsked.push({ machine: machine.id, paths });
+		return new Map(paths.map((path) => [path, { src: 'data:image/png;base64,AAAA', bytes: 3 }]));
+	}
 }));
 import { GET } from '../../routes/api/agents/[pane]/+server';
 import { toSummary } from '#lib/server/herdr/index.js';
@@ -110,6 +115,28 @@ it('offers older messages when a full remote window holds non-ASCII text', async
 	expect(Buffer.byteLength(fixture.tail)).toBeGreaterThanOrEqual(1024);
 	expect(fixture.tail.length).toBeLessThan(1024);
 	expect((await read('remote~fixture')).hasMore).toBe(true);
+});
+it('shows a picture a remote agent sent, fetched from the machine it is on', async () => {
+	await local('claude', '');
+	fixture.raw.pane_id = 'remote~fixture';
+	fixture.imagesAsked = [];
+	fixture.tail =
+		JSON.stringify({
+			type: 'assistant',
+			message: {
+				role: 'assistant',
+				content: [
+					{ type: 'tool_use', id: 'send', name: 'SendUserFile', input: { files: ['/shots/a.png'] } }
+				]
+			}
+		}) + '\n';
+	const detail = await read('remote~fixture');
+	expect(fixture.imagesAsked).toEqual([{ machine: 'remote', paths: ['/shots/a.png'] }]);
+	expect(detail.messages.flatMap((message) => message.blocks ?? [])).toContainEqual({
+		kind: 'image',
+		src: 'data:image/png;base64,AAAA',
+		caption: ''
+	});
 });
 
 it('preserves lifecycle on degraded snapshots and suppresses non-live OMP asks in detail and list', async () => {
@@ -339,6 +366,34 @@ describe('a question codex parked behind more than the window', () => {
 		expect(detail.picker?.question).toBe('Where will you test Sera?');
 		expect(detail.picker?.answer).toBe('text');
 		expect(detail.status).toBe('blocked');
+	});
+
+	/** The parsed dialog keeps one row of a question that wraps, and the page must know it as the same card. */
+	it('says which question an opened dialog is, only when all of it is on screen', async () => {
+		const [title, options] = [
+			'Where will you test Sera? The staging site needs a deploy first, so pick with care.',
+			['Staging', 'Local']
+		];
+		await local('codex', question.replace('Where will you test Sera?', title) + '\n');
+		const dialog = (rows: string[]) =>
+			[
+				...rows.map((row) => `  ${row}`),
+				'',
+				'  › 1. Staging',
+				'    2. Local',
+				'    3. Other (write an answer)',
+				'',
+				'  enter submit   ctrl + ] skip'
+			].join('\n');
+		fixture.visible = dialog([title.slice(0, 48), title.slice(49)]);
+		const wrapped = (await read()).picker;
+		expect(wrapped?.question).not.toBe(title);
+		expect(wrapped?.openedFrom).toEqual({ question: title, answers: options });
+		// Another question with the same answers, whose words the pending one contains.
+		fixture.visible = dialog(['Where will you test Sera?']);
+		const other = (await read()).picker;
+		expect(other?.question).toBe('Where will you test Sera?');
+		expect(other?.openedFrom).toBeUndefined();
 	});
 
 	it('offers nothing from further back once the screen no longer shows it', async () => {

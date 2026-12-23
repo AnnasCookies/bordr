@@ -7,6 +7,7 @@ import { HerdrClient } from './client';
 import { CoreClient } from './core';
 import { coreCall } from './core-wire';
 import { listMachines, refreshCoreMachines, type Machine } from './machines';
+import { imageType } from '../transcript/sent-files';
 import { MAX_TAIL_BYTES, QUESTION_LINE_PATTERN, QUESTION_LINES_BYTES } from '../transcript/tail';
 
 /**
@@ -643,6 +644,233 @@ export async function remoteTranscriptTail(
 	// user's shell, which expands a double-quoted "$ID" itself — leaving the
 	// glob looking for `*/.jsonl` and matching nothing.
 	return runOn(machine, `bash -lc ${shellQuote(script)}`, bytes + 65536);
+}
+
+/** How long a fetched picture is trusted before its file is looked at again. */
+const IMAGE_CHECK_MS = 30_000;
+/** How long a picture that could not be read waits before it is tried again. */
+const IMAGE_RETRY_MS = 60_000;
+/** Bytes of fetched pictures kept, oldest dropped first. */
+const IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
+/**
+ * Bytes of pictures one call may send, before base64 adds a third. Core returns
+ * only the first 8 MB a command writes and `runOn` gives ssh 20 s, and a reply
+ * cut short loses every picture in it. Must stay above the most one picture may
+ * be (`MAX_INLINE_BYTES` in sent-files.ts), or a picture that size would never have room.
+ */
+const IMAGE_CALL_BYTES = 3_000_000;
+/**
+ * How long a conversation waits for its pictures before it is shown without
+ * them. One file on cold or network storage can hold a call for most of the
+ * 20 s `runOn` allows, and the text must not wait on that: the page polls every
+ * 2 s, so a picture that comes later shows on a later poll.
+ */
+const IMAGE_WAIT_MS = 1_500;
+
+/**
+ * What one picture on another machine came to: `src` null when it could not be
+ * shown, `due` when it is next looked at.
+ */
+type CachedImage = { due: number; sig: string; src: string | null; bytes: number };
+const imageCache = new Map<string, CachedImage>();
+let imageCacheBytes = 0;
+/** The picture call running on each machine: one at most, so polls never pile up behind it. */
+const imageCalls = new Map<string, Promise<void>>();
+
+/** Clears the picture cache and forgets running calls; for tests. */
+export function resetRemoteImageCache(): void {
+	imageCache.clear();
+	imageCalls.clear();
+	imageCacheBytes = 0;
+}
+
+function remember(key: string, entry: CachedImage): void {
+	const old = imageCache.get(key);
+	if (old) {
+		imageCache.delete(key);
+		imageCacheBytes -= old.bytes;
+	}
+	imageCache.set(key, entry);
+	imageCacheBytes += entry.bytes;
+	for (const [k, v] of imageCache) {
+		if (imageCacheBytes <= IMAGE_CACHE_BYTES || k === key) break;
+		imageCache.delete(k);
+		imageCacheBytes -= v.bytes;
+	}
+}
+
+/**
+ * Every line the far side means for bordr starts with this, so whatever a
+ * login profile prints is ignored rather than read as a picture.
+ */
+const MARK = '@@bordr';
+
+/**
+ * A file's fingerprint, size first as both ends read it. The modified time has
+ * its fraction and the inode is there because a screenshot of a fixed size can
+ * be written over within one second. No spaces: the reply is split on them.
+ */
+const IMAGE_SIG = '%s:%.Y:%i';
+
+/**
+ * The far side: for each `path sig` pair, resolve links, check the REAL file
+ * (named `*.ext`, not hidden, a regular file, within `$MAX`), and print one
+ * marked line: `-` when it cannot be shown, `= sig` when it is unchanged since
+ * `sig`, `~` when this call has no room left for it, or `+ sig ext base64` with
+ * its bytes. `cygpath` turns a Windows `D:\…` into Git Bash's `/d/…`; elsewhere
+ * the path is used as it is.
+ *
+ * shortcut: GNU `realpath -e`, `stat -c` and `base64 -w0`, so Linux and Git
+ * Bash only; a macOS machine gets no pictures. Upgrade with a BSD branch if one
+ * joins the fleet.
+ */
+const IMAGE_SCRIPT = [
+	// The bare `echo` ends anything a login profile printed without a newline,
+	// which would otherwise hide the first picture's line, and so the whole batch.
+	`echo; MAX=$1; LEFT=${IMAGE_CALL_BYTES}; shift`,
+	'while [ $# -gt 1 ]; do',
+	'P=$1; K=$2; shift 2',
+	'command -v cygpath >/dev/null 2>&1 && P=$(cygpath -u -- "$P")',
+	`R=$(realpath -e -- "$P" 2>/dev/null) || { echo "${MARK} -"; continue; }`,
+	'N=${R##*/}',
+	'E=$(printf %s "${N##*.}" | tr A-Z a-z)',
+	// An image name only, so a link `x.png` to any other file never leaves its machine.
+	`case "$N.$E" in .*) echo "${MARK} -"; continue;; *.*.png|*.*.jpg|*.*.jpeg|*.*.gif|*.*.webp|*.*.svg) ;; *) echo "${MARK} -"; continue;; esac`,
+	`[ -f "$R" ] || { echo "${MARK} -"; continue; }`,
+	// Read the file that was checked: opened once, and where /proc can say
+	// what was opened, that must still be the checked path, not a link swapped in.
+	`exec 3<"$R" || { echo "${MARK} -"; continue; }`,
+	'T=$(realpath -e /proc/self/fd/3 2>/dev/null) || T=$R',
+	`[ "$T" = "$R" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
+	// Sized once open, so the size is of what will be sent.
+	`S=$(stat -L -c ${IMAGE_SIG} /proc/self/fd/3 2>/dev/null) || S=$(stat -c ${IMAGE_SIG} -- "$R")`,
+	`[ "\${S%%:*}" -le "$MAX" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
+	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"`,
+	`elif [ "\${S%%:*}" -gt "$LEFT" ]; then echo "${MARK} ~"`,
+	// One byte more than was sized: enough for the size check here to notice a
+	// file still being written, without sending all it has grown to.
+	`else LEFT=$((LEFT - \${S%%:*})); echo "${MARK} + $S \${N##*.} $(head -c $((\${S%%:*} + 1)) <&3 | base64 -w0)"; fi`,
+	'exec 3<&-',
+	'done'
+].join('\n');
+
+const imageKey = (machine: Machine, path: string) => `${connectionKey(machine)}\0${path}`;
+
+/** Asks a machine for `stale` in one call and caches what comes back. Never rejects. */
+async function fetchImages(machine: Machine, stale: string[], max: number): Promise<void> {
+	const args = [
+		String(max),
+		...stale.flatMap((p) => [p, imageCache.get(imageKey(machine, p))?.sig || '-'])
+	];
+	let out: string | null = null;
+	try {
+		out = await runOn(
+			machine,
+			`bash -lc ${shellQuote(IMAGE_SCRIPT)} bordr ${args.map(shellQuote).join(' ')}`,
+			stale.length * (Math.ceil((max * 4) / 3) + 256) + 4096
+		);
+	} catch (e) {
+		// Logged, then treated as no answer. Whoever asked may have stopped
+		// waiting, so there is nobody left to throw to.
+		console.error(
+			`bordr: machine ${machine.label} — could not ask for pictures:`,
+			e instanceof Error ? e.message : String(e)
+		);
+	}
+	// From the answer, not the call: a machine that takes 20 s to fail would
+	// otherwise have used up a third of its wait already.
+	const checkDue = Date.now() + IMAGE_CHECK_MS;
+	const retryDue = Date.now() + IMAGE_RETRY_MS;
+	const lines = (out ?? '')
+		.split('\n')
+		.filter((line) => line.startsWith(`${MARK} `))
+		.map((line) => line.slice(MARK.length + 1));
+	// No answer at all (a dropped connection): keep what was known.
+	if (out !== null && lines.length === stale.length) {
+		stale.forEach((path, i) => {
+			const [kind, sig = '', ext = '', data = ''] = lines[i].trim().split(' ');
+			// No room this time. What is cached, if anything, stays as it was and
+			// so still due, and the next poll asks for this one again.
+			if (kind === '~') return;
+			const key = imageKey(machine, path);
+			const old = imageCache.get(key);
+			if (kind === '=' && old?.src) return remember(key, { ...old, due: checkDue });
+			// The real file's extension decides, as locally: a link named
+			// `x.png` to anything else is refused.
+			const media = kind === '+' ? imageType(ext) : undefined;
+			// The bytes that came must be the bytes that were sized: a file still
+			// being written, or a reply cut short, is not a picture yet.
+			const size = Number(sig.split(':')[0]);
+			// Whole groups of four only: a string short of its last `=` can still
+			// come to the right size, and no browser draws it.
+			const got =
+				data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data)
+					? (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
+					: -1;
+			const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
+			const bytes = src ? size : 0;
+			remember(key, { due: src ? checkDue : retryDue, sig: src ? sig : '-', src, bytes });
+		});
+	} else {
+		// No usable answer: wait out the retry time, or every poll would ask
+		// for every picture again and hold the transcript while it does.
+		for (const path of stale) {
+			const key = imageKey(machine, path);
+			remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), due: retryDue });
+		}
+	}
+}
+
+/**
+ * Pictures an agent sent on another machine, as `data:` URLs by path; a path
+ * missing from the map could not be shown, or has not arrived yet.
+ *
+ * Read over the same connection as the transcript, in ONE ssh call for every
+ * path that needs looking at: the page polls every few seconds and a pane can
+ * hold a dozen pictures. A call sends only so much, so a large batch arrives
+ * over several polls, in the order asked for. Each file's size and modified
+ * time come back with it, so an unchanged file is not sent again, and one
+ * written over under the same name (a screenshot tool's fixed name) is. A
+ * fetched picture is trusted for 30 s, a failure for a minute.
+ *
+ * Waits only `IMAGE_WAIT_MS`, then answers with what is cached and leaves the
+ * call to finish for a later poll.
+ */
+export async function remoteImages(
+	machine: Machine,
+	paths: string[],
+	maxEach: number
+): Promise<Map<string, { src: string; bytes: number }>> {
+	const now = Date.now();
+	const max = Math.floor(maxEach);
+	const stale = paths.filter((path) => {
+		const hit = imageCache.get(imageKey(machine, path));
+		return !hit || now > hit.due;
+	});
+	if (stale.length) {
+		const machineKey = connectionKey(machine);
+		let call = imageCalls.get(machineKey);
+		if (!call) {
+			const started = fetchImages(machine, stale, max).finally(() => {
+				// Only its own entry: a reset may have let another call start.
+				if (imageCalls.get(machineKey) === started) imageCalls.delete(machineKey);
+			});
+			imageCalls.set(machineKey, started);
+			call = started;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const waited = new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, IMAGE_WAIT_MS);
+		});
+		await Promise.race([call, waited]);
+		clearTimeout(timer);
+	}
+	const found = new Map<string, { src: string; bytes: number }>();
+	for (const path of paths) {
+		const hit = imageCache.get(imageKey(machine, path));
+		if (hit?.src && hit.bytes <= max) found.set(path, { src: hit.src, bytes: hit.bytes });
+	}
+	return found;
 }
 
 /**

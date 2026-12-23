@@ -14,6 +14,8 @@ import {
 	findPendingAsk,
 	keysForOption,
 	parsePicker,
+	rowFor,
+	sameOpenedQuestion,
 	type Picker
 } from '#lib/server/picker.js';
 import { adapterFor } from '#lib/server/transcript/index.js';
@@ -29,6 +31,7 @@ import {
 	readTranscriptTail,
 	DEFAULT_TAIL_BYTES
 } from '#lib/server/transcript/tail.js';
+import { fingerprint, trace, tracing } from '#lib/server/trace.js';
 import type { RequestHandler } from './$types';
 
 const MAX_TEXT = 2000;
@@ -102,42 +105,6 @@ async function openAsyncQuestion(
 	throw error(409, "codex's question opened but could not be read — answer it in terminal view");
 }
 
-/** A unique wrapped prefix is a rendering difference, never a match between two answers. */
-function rowFor(picker: Picker, label: string) {
-	const exact = picker.options.filter((option) => option.label === label);
-	if (exact.length === 1) return exact[0];
-	if (exact.length > 1) return undefined;
-	const prefixes = picker.options.filter(
-		(option) => option.label.length >= 12 && label.startsWith(option.label)
-	);
-	return prefixes.length === 1 ? prefixes[0] : undefined;
-}
-
-/** Every character but whitespace, in order: a wrapped question reads as the one it came from. */
-const squash = (text: string) => text.replace(/\s+/g, '');
-
-function sameOpenedQuestion(original: Picker, opened: Picker, screen: string): boolean {
-	if (!original.question || !opened.question || original.multi !== opened.multi) return false;
-	// A question too long for one row wraps, and the parsed picker keeps one
-	// row of it (the one with the "?"). So the whole question must be on the
-	// opened screen, and the row read as the question must be part of it.
-	const asked = squash(original.question);
-	if (!squash(screen).includes(asked) || !asked.includes(squash(opened.question))) return false;
-	const matched = original.options.map((option) => rowFor(opened, option.label));
-	if (matched.some((row) => row === undefined)) return false;
-	const ids = new Set(matched.map((row) => row!.index));
-	if (ids.size !== original.options.length) return false;
-	// Codex adds its own free-text row when opening; unrelated extra options are not equivalent.
-	const extra = opened.options.filter((option) => !ids.has(option.index));
-	if (!extra.length) return true;
-	const [last] = extra;
-	return (
-		extra.length === 1 &&
-		last === opened.options.at(-1) &&
-		(last.writeIn === true || /^Other(?: \(write an answer\))?$/i.test(last.label))
-	);
-}
-
 function isBlocked(cause: unknown): boolean {
 	if (!(cause instanceof Error)) return false;
 	return (
@@ -177,7 +144,43 @@ function advancedInSet(before: string, after: string): boolean {
 	return was !== null && now !== null && was.tabs === now.tabs && now.ticked > was.ticked;
 }
 
-export const POST: RequestHandler = async ({ params, request }) => {
+export const POST: RequestHandler = async (event) => {
+	const started = performance.now();
+	const steps: [string, number][] = [];
+	const step = (name: string) => steps.push([name, Math.round(performance.now() - started)]);
+	try {
+		const response = await answerRoute(event, step);
+		trace('answer', {
+			pane: event.params.pane,
+			steps,
+			status: response.status,
+			// The outcome only: the body can carry what the user typed.
+			outcome: tracing()
+				? await response
+						.clone()
+						.json()
+						.then((body: { outcome?: unknown }) => body?.outcome)
+						.catch(() => null)
+				: undefined,
+			totalMs: Math.round(performance.now() - started)
+		});
+		return response;
+	} catch (cause) {
+		trace('answer', {
+			pane: event.params.pane,
+			steps,
+			// The status only: a message can quote the command or the answer.
+			status: (cause as { status?: number } | null)?.status ?? 500,
+			totalMs: Math.round(performance.now() - started)
+		});
+		throw cause;
+	}
+};
+
+async function answerRoute(
+	{ params, request }: Parameters<RequestHandler>[0],
+	step: (name: string) => void
+): Promise<Response> {
 	let input: unknown;
 	try {
 		input = await request.json();
@@ -218,8 +221,11 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	// Kept as text too: a question set is recognised by its tab strip, which the
 	// parsed picker does not always carry.
 	let shown = await read();
+	step('read');
 	let picker = parsePicker(shown) ?? (await transcriptAsk(params.pane, scope, shown));
+	if (tracing()) step(parsePicker(shown) ? 'picker:screen' : 'picker:transcript');
 	if (!picker) throw error(409, 'no picker on screen');
+	if (tracing()) step(`asked:${fingerprint(pickerIdentity(picker))}:${picker.answer ?? 'keys'}`);
 	if (
 		(dialog !== undefined && dialog !== pickerIdentity(picker)) ||
 		(dialogHash !== undefined &&
@@ -233,6 +239,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		const wanted = picker.options.find((option) => option.index === index);
 		if (!wanted) throw error(409, `option ${index} is not on screen`);
 		const opened = await openAsyncQuestion(params.pane, scope);
+		step(opened ? 'opened' : 'not-opened');
 		if (opened) {
 			if (!sameOpenedQuestion(picker, opened.picker, opened.screen))
 				throw error(409, 'the question changed when its dialog was opened');
@@ -250,6 +257,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		if (!wanted) throw error(409, `option ${index} is not on screen`);
 		try {
 			await promptAgent(params.pane, wanted.label, scope);
+			step('prompted');
 		} catch (cause) {
 			if (!isBlocked(cause)) throw cause;
 			throw error(
@@ -261,6 +269,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		for (let attempt = 0; attempt < 2 && still; attempt++) {
 			await new Promise((r) => setTimeout(r, 1_500));
 			still = await transcriptAsk(params.pane, scope, await read());
+			step(still ? 'still-asked' : 'gone');
 		}
 		return json({ ok: true, chose: wanted.label, outcome: still ? 'unknown' : 'accepted' });
 	}
@@ -327,6 +336,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	const current = picker.options.find((option) => option.selected)?.index;
 	// One confirmation, never a probe followed by Enter into an identical successor.
 	await send(keysForOption(index, current, picker.numbered && current === undefined, picker.axis));
+	step('keys');
 	// The key is sent once. What follows only reads: the screen is watched until
 	// it shows the answer landed (at once on a quick redraw, later on a slow one)
 	// and then read a last time for the outcome. A checkbox tick leaves its
@@ -360,6 +370,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		const now = parsePicker(await read());
 		return !now || !sameQuestion(now) || ticked(now);
 	});
+	step('settled');
 	let outcome: 'accepted' | 'unknown' = 'unknown';
 	try {
 		const afterText = await read();
@@ -369,4 +380,4 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		// A failed read leaves delivery unconfirmed, not automatically retried.
 	}
 	return json({ ok: true, chose: wanted.label, outcome });
-};
+}

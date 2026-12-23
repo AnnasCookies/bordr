@@ -41,7 +41,9 @@ export interface AdapterOptions {
 	 *
 	 * Its SendUserFile paths name files on THAT machine, but `withSentFiles`
 	 * reads this host's disk — so a remote transcript could have bordr inline
-	 * whatever local image sits at a path it chose. It is left out entirely.
+	 * whatever local image sits at a path it chose. It is left out here; the
+	 * agent route fetches those pictures from that machine instead
+	 * (`withRemoteSentFiles`).
 	 */
 	remote?: boolean;
 	child?: boolean;
