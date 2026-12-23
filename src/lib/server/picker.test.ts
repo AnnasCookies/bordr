@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { asyncQuestionKey, keysForOption, menuFooter, parsePicker, suggestionFrom } from './picker';
+import {
+	asyncQuestionKey,
+	findPendingAsk,
+	keysForOption,
+	menuFooter,
+	parsePicker,
+	suggestionFrom
+} from './picker';
 import { pickerIdentity } from '../picker-shortcut';
 
 const ASK_USER_QUESTION = `
@@ -774,5 +781,44 @@ describe('Claude Code question with previews', () => {
 			'Enter to select · Esc to cancel'
 		].join('\n');
 		expect(parsePicker(visible)?.options.map((o) => o.label)).toEqual(['Yes', 'No']);
+	});
+});
+
+describe('findPendingAsk', () => {
+	const ask = { question: 'Where will you test Sera?', options: ['Staging', 'Local'] };
+	type Messages = Array<{ role: string; ask?: typeof ask }>;
+	const asked: Messages = [{ role: 'assistant', ask }];
+	const working: Messages = [{ role: 'assistant' }];
+	const reader = (messages: Messages | null) => {
+		const calls: number[] = [];
+		return { calls, read: async () => (calls.push(1), messages) };
+	};
+
+	it('takes the question in the window without reading further', async () => {
+		const further = reader(null);
+		expect((await findPendingAsk(asked, CODEX_COLLAPSED, further.read))?.question).toBe(
+			ask.question
+		);
+		expect(further.calls).toEqual([]);
+	});
+
+	/** Reported 2026-12-23: 3.4 MB of tool output after the question, a 1 MB window, no card. */
+	it('looks further back when the screen shows a parked question the window does not hold', async () => {
+		const further = reader(asked);
+		expect((await findPendingAsk(working, CODEX_COLLAPSED, further.read))?.question).toBe(
+			ask.question
+		);
+		expect(further.calls).toEqual([1]);
+	});
+
+	it('reads nothing further without the collapsed summary on screen', async () => {
+		const further = reader(asked);
+		expect(await findPendingAsk(working, '› Ask Codex to do anything', further.read)).toBeNull();
+		expect(further.calls).toEqual([]);
+	});
+
+	it('finds nothing when the further read fails or holds no open question', async () => {
+		expect(await findPendingAsk(working, CODEX_COLLAPSED, reader(null).read)).toBeNull();
+		expect(await findPendingAsk(working, CODEX_COLLAPSED, reader(working).read)).toBeNull();
 	});
 });

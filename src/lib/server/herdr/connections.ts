@@ -7,6 +7,7 @@ import { HerdrClient } from './client';
 import { CoreClient } from './core';
 import { coreCall } from './core-wire';
 import { listMachines, refreshCoreMachines, type Machine } from './machines';
+import { MAX_TAIL_BYTES, QUESTION_LINE_PATTERN, QUESTION_LINES_BYTES } from '../transcript/tail';
 
 /**
  * A herdr server on another host, reached through its own unix socket.
@@ -600,13 +601,11 @@ export function shellQuote(value: string): string {
 const REMOTE_SESSION_FILE =
 	/^\/[^\0]*\/\.(?:codex\/sessions|omp\/agent\/sessions|pi\/agent\/sessions)\/[^\0]*\.jsonl$/;
 
-export async function remoteTranscriptTail(
-	machine: Machine,
-	agent: string,
-	sessionId: string,
-	bytes: number,
-	head = false
-): Promise<string | null> {
+/**
+ * A script that finds a session's transcript on its machine and runs `read`
+ * on it as "$f", or null for a harness whose files bordr cannot find there.
+ */
+function sessionFileScript(agent: string, sessionId: string, read: string): string | null {
 	// Only the harnesses whose on-disk layout bordr knows.
 	const globs: Record<string, string> = {
 		claude: '"$HOME"/.claude/projects/*/"$ID".jsonl',
@@ -621,15 +620,46 @@ export async function remoteTranscriptTail(
 
 	// Single-quoted so a session id from herdr can never become shell syntax.
 	const id = `'${sessionId.replace(/'/g, `'\\''`)}'`;
-	const script = [
+	return [
 		`ID=${id}`,
 		'shopt -s nullglob',
-		`for f in ${glob}; do ${head ? 'head' : 'tail'} -c ${Math.min(64 * 1024 * 1024, Math.max(1, Math.floor(bytes)))} "$f"; exit 0; done`,
+		`for f in ${glob}; do ${read}; exit 0; done`,
 		'exit 1'
 	].join('; ');
+}
 
+export async function remoteTranscriptTail(
+	machine: Machine,
+	agent: string,
+	sessionId: string,
+	bytes: number,
+	head = false
+): Promise<string | null> {
+	const size = Math.min(64 * 1024 * 1024, Math.max(1, Math.floor(bytes)));
+	const script = sessionFileScript(agent, sessionId, `${head ? 'head' : 'tail'} -c ${size} "$f"`);
+	if (!script) return null;
 	// Single-quoted, not JSON-quoted: ssh hands the command to the remote
 	// user's shell, which expands a double-quoted "$ID" itself — leaving the
 	// glob looking for `*/.jsonl` and matching nothing.
 	return runOn(machine, `bash -lc ${shellQuote(script)}`, bytes + 65536);
+}
+
+/**
+ * `readQuestionLines` on the transcript's own machine: the filtering happens
+ * there, so a few kilobytes cross the network rather than 64 MB. The last
+ * `tail -c` keeps the newest lines, as the reader here does; `runOn` would
+ * keep the oldest.
+ */
+export async function remoteQuestionLines(
+	machine: Machine,
+	agent: string,
+	sessionId: string
+): Promise<string | null> {
+	const script = sessionFileScript(
+		agent,
+		sessionId,
+		`tail -c ${MAX_TAIL_BYTES} "$f" | grep -E ${shellQuote(QUESTION_LINE_PATTERN)} | tail -c ${QUESTION_LINES_BYTES}`
+	);
+	if (!script) return null;
+	return runOn(machine, `bash -lc ${shellQuote(script)}`, QUESTION_LINES_BYTES + 65536);
 }
