@@ -443,13 +443,13 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 		trace('detail', {
 			pane: params.pane,
 			agent: summary.agent,
-			status: summary.status,
+			status: effectiveStatus,
 			picker: fingerprint(pickerIdentity(effectivePicker)),
 			from: picker ? 'screen' : transcriptPicker ? 'transcript' : '',
 			screenMs: Math.round(screenAt - started),
 			restMs: Math.round(builtAt - screenAt),
 			totalMs: Math.round(performance.now() - started),
-			bytes: notModified ? 0 : body.length
+			bytes: notModified ? 0 : Buffer.byteLength(body)
 		});
 	if (notModified) {
 		return new Response(null, { status: 304, headers });

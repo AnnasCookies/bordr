@@ -2516,8 +2516,7 @@
 				{
 					ms: Math.round(performance.now() - tapped),
 					status: r.status,
-					outcome: body?.outcome,
-					message: body?.message
+					outcome: body?.outcome
 				},
 				dialog
 			);

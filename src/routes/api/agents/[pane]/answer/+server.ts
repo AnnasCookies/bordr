@@ -198,8 +198,8 @@ export const POST: RequestHandler = async (event) => {
 		trace('answer', {
 			pane: event.params.pane,
 			steps,
+			// The status only: a message can quote the command or the answer.
 			status: (cause as { status?: number } | null)?.status ?? 500,
-			error: (cause as { body?: { message?: string } } | null)?.body?.message ?? String(cause),
 			totalMs: Math.round(performance.now() - started)
 		});
 		throw cause;

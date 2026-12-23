@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parsePicker } from '#lib/server/picker.js';
 import { pickerIdentity } from '#lib/picker-shortcut.js';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /**
  * The answer route against three real dialects, with herdr doubled: the
@@ -273,6 +276,34 @@ describe('answer route: write-in rows', () => {
 		await expect(post({ index: 3 })).rejects.toMatchObject({ status: 400 });
 		await expect(post({ index: 3, text: '   ' })).rejects.toMatchObject({ status: 400 });
 		expect(herdr.sent).toEqual([]);
+	});
+
+	/** The trace is for timings: it must be safe to hand to someone else. */
+	it('traces how an answer went, never what was typed or what an error said', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'bordr-trace-'));
+		const file = join(dir, 'trace.jsonl');
+		vi.stubEnv('BORDR_TRACE', file);
+		try {
+			herdr.screens.push(WRITE_IN_DIALOG, PROMPT, DIALOG);
+			await post({ index: 3, text: 'typed-sentinel' });
+			herdr.sendKeys.mockRejectedValueOnce(new Error('failure-sentinel'));
+			await expect(answer(2)).rejects.toThrow('failure-sentinel');
+
+			const written = readFileSync(file, 'utf8');
+			const lines = written
+				.trim()
+				.split('\n')
+				.map((line) => JSON.parse(line));
+			expect(lines).toMatchObject([
+				{ event: 'answer', status: 200, outcome: 'accepted' },
+				{ event: 'answer', status: 500 }
+			]);
+			expect(written).not.toContain('typed-sentinel');
+			expect(written).not.toContain('failure-sentinel');
+		} finally {
+			vi.unstubAllEnvs();
+			rmSync(dir, { recursive: true });
+		}
 	});
 
 	it('refuses control characters in the typed answer', async () => {
