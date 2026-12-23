@@ -26,6 +26,10 @@
 
 	let kind = $state('');
 	let cwd = $state('');
+	let machineId = $state('');
+	let machines = $state<{ id: string; label: string }[]>([]);
+	let machineError = $state(false);
+	let remoteCwd = $state('');
 	let label = $state('');
 	let prompt = $state('');
 	let spawning = $state(false);
@@ -39,6 +43,30 @@
 	let folderName = $state('');
 	let creatingFolder = $state(false);
 	let folderError = $state<string | null>(null);
+	const selectedFolder = $derived(machineId ? remoteCwd : cwd);
+	/** The chosen machine went away: starting now would quietly start here. */
+	let machineGone = $state(false);
+	let machineAsk = 0;
+	const canStart = $derived(
+		kind && !spawning && !machineGone && (kind !== 'omp' || (!machineId && prompt.trim()))
+	);
+
+	async function loadMachines() {
+		machineError = false;
+		const ask = ++machineAsk;
+		try {
+			const response = await fetch('/api/agents/new');
+			if (!response.ok) throw new Error(`machine list failed: ${response.status}`);
+			const body = (await response.json()) as { machines: typeof machines };
+			// An older reply landing late must not undo a newer choice.
+			if (ask !== machineAsk) return;
+			machines = body.machines;
+			// The choice is kept, so the box shows nothing chosen and a pick is needed.
+			machineGone = Boolean(machineId) && !machines.some(({ id }) => id === machineId);
+		} catch {
+			if (ask === machineAsk) machineError = true;
+		}
+	}
 
 	async function browse(path?: string) {
 		loadingDirs = true;
@@ -101,15 +129,17 @@
 	// Load the walker the first time the sheet opens, not on every render.
 	let loaded = false;
 	$effect(() => {
-		if (open && !loaded) {
-			loaded = true;
-			void browse();
+		if (open) {
+			void loadMachines();
+			if (!loaded) {
+				loaded = true;
+				void browse();
+			}
 		}
 	});
 
 	async function start() {
-		const hasPrompt = prompt.trim().length > 0;
-		if (!kind || (kind === 'omp' && !hasPrompt)) return;
+		if (!canStart) return;
 		spawning = true;
 		error = '';
 		try {
@@ -119,8 +149,9 @@
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({
 						kind,
-						cwd,
-						label: label.trim() || undefined,
+						cwd: selectedFolder,
+						machineId: machineId || undefined,
+						label: machineId ? undefined : label.trim() || undefined,
 						prompt: kind === 'omp' ? prompt : undefined
 					})
 				})
@@ -168,7 +199,7 @@
 				class="flex min-h-11 items-center gap-1.5 text-[15px] {kind
 					? 'text-working'
 					: 'text-faint'}"
-				disabled={!kind || spawning || (kind === 'omp' && !prompt.trim())}
+				disabled={!canStart}
 				onclick={start}
 			>
 				{#if spawning}<Spinner size={13} label="Starting" />{/if}
@@ -177,6 +208,31 @@
 		</div>
 
 		<div class="space-y-4 px-4 pt-1">
+			<label class="block">
+				<span class="mb-1.5 block font-mono text-[10.5px] text-muted">machine</span>
+				<select
+					bind:value={machineId}
+					disabled={spawning}
+					onchange={() => {
+						remoteCwd = '';
+						machineGone = false;
+					}}
+					class="min-h-11 w-full rounded-xl border border-edge bg-card px-3 text-[16px]"
+				>
+					<option value="">This machine</option>
+					{#each machines as machine (machine.id)}
+						<option value={machine.id}>{machine.label}</option>
+					{/each}
+				</select>
+			</label>
+			{#if machineGone}
+				<p class="text-[12px] text-danger-ink" role="status">
+					That machine is no longer connected. Choose where to start.
+				</p>
+			{/if}
+			{#if machineError}
+				<p class="text-[12px] text-danger-ink" role="status">Could not load remote machines.</p>
+			{/if}
 			<section>
 				<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">kind</h3>
 				<div class="flex flex-wrap gap-1.5">
@@ -193,7 +249,11 @@
 				</div>
 			</section>
 
-			{#if kind === 'omp'}
+			{#if kind === 'omp' && machineId}
+				<p class="text-[13px] text-muted">
+					OMP uses a local startup extension. Select This machine.
+				</p>
+			{:else if kind === 'omp'}
 				<section>
 					<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">
 						first message · required for OMP
@@ -207,102 +267,114 @@
 				</section>
 			{/if}
 
-			<section>
-				<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">cwd · confined to ~</h3>
-				<div class="overflow-hidden rounded-xl border border-hairline bg-card">
-					<div class="flex items-center gap-2 border-b border-hairline px-3 py-2">
-						<span class="min-w-0 flex-1 truncate font-mono text-[12.5px]">{cwd || '~'}</span>
-						{#if parent}
-							<button
-								class="shrink-0 font-mono text-[12.5px] text-working"
-								onclick={() => browse(parent as string)}>⬑ up</button
-							>
-						{/if}
-					</div>
-					<form
-						class="flex items-center gap-2 border-b border-hairline bg-page px-2 py-2"
-						onsubmit={(event) => {
-							event.preventDefault();
-							void createFolder();
-						}}
-					>
-						<!--
+			{#if machineId}
+				<label class="block">
+					<span class="mb-1.5 block font-mono text-[10.5px] text-muted">folder</span>
+					<input
+						bind:value={remoteCwd}
+						placeholder="Leave blank for the machine’s home folder"
+						autocapitalize="off"
+						autocorrect="off"
+						spellcheck="false"
+						class="w-full rounded-xl border border-edge bg-card px-3 py-2.5 text-[16px] placeholder:text-faint"
+					/>
+				</label>
+			{:else}
+				<section>
+					<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">cwd · confined to ~</h3>
+					<div class="overflow-hidden rounded-xl border border-hairline bg-card">
+						<div class="flex items-center gap-2 border-b border-hairline px-3 py-2">
+							<span class="min-w-0 flex-1 truncate font-mono text-[12.5px]">{cwd || '~'}</span>
+							{#if parent}
+								<button
+									class="shrink-0 font-mono text-[12.5px] text-working"
+									onclick={() => browse(parent as string)}>⬑ up</button
+								>
+							{/if}
+						</div>
+						<form
+							class="flex items-center gap-2 border-b border-hairline bg-page px-2 py-2"
+							onsubmit={(event) => {
+								event.preventDefault();
+								void createFolder();
+							}}
+						>
+							<!--
 							16px or iOS zooms the sheet on focus. Folder names are
 							case-sensitive, so the keyboard must not capitalise or correct them.
 						-->
-						<input
-							bind:value={folderName}
-							class="min-w-0 flex-1 rounded-lg border border-edge bg-card px-2.5 py-2 text-[16px]"
-							placeholder="New folder name"
-							aria-label="New folder name"
-							autocapitalize="off"
-							autocorrect="off"
-							spellcheck="false"
-						/>
-						<button
-							type="submit"
-							class="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 text-[12.5px] font-medium text-card disabled:opacity-50"
-							disabled={!folderName.trim() || creatingFolder}
-						>
-							{#if creatingFolder}<Spinner size={12} label="Creating folder" />{/if}
-							Create &amp; open
-						</button>
-					</form>
-					{#if folderError}
-						<p
-							class="border-b border-hairline bg-danger-bg px-3 py-2 text-[12px] text-danger-ink"
-							role="alert"
-						>
-							{folderError}
-						</p>
-					{/if}
-					<div class="max-h-52 overflow-y-auto">
-						{#each dirs as dir (dir)}
+							<input
+								bind:value={folderName}
+								class="min-w-0 flex-1 rounded-lg border border-edge bg-card px-2.5 py-2 text-[16px]"
+								placeholder="New folder name"
+								aria-label="New folder name"
+								autocapitalize="off"
+								autocorrect="off"
+								spellcheck="false"
+							/>
 							<button
-								class="flex w-full items-center gap-2 border-b border-hairline px-3 py-2.5 text-left last:border-b-0"
-								onclick={() => browse(`${cwd}/${dir}`)}
+								type="submit"
+								class="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 text-[12.5px] font-medium text-card disabled:opacity-50"
+								disabled={!folderName.trim() || creatingFolder}
 							>
-								<span class="h-[18px] w-[22px] shrink-0 rounded bg-folder-chip"></span>
-								<span class="min-w-0 flex-1 truncate font-mono text-[13px]">{dir}</span>
+								{#if creatingFolder}<Spinner size={12} label="Creating folder" />{/if}
+								Create &amp; open
 							</button>
-						{:else}
-							<p class="px-3 py-3 text-center text-[12px] text-muted" role="status">
-								{loadingDirs ? 'Reading…' : (dirError ?? 'No sub-folders here.')}
+						</form>
+						{#if folderError}
+							<p
+								class="border-b border-hairline bg-danger-bg px-3 py-2 text-[12px] text-danger-ink"
+								role="alert"
+							>
+								{folderError}
 							</p>
-						{/each}
+						{/if}
+						<div class="max-h-52 overflow-y-auto">
+							{#each dirs as dir (dir)}
+								<button
+									class="flex w-full items-center gap-2 border-b border-hairline px-3 py-2.5 text-left last:border-b-0"
+									onclick={() => browse(`${cwd}/${dir}`)}
+								>
+									<span class="h-[18px] w-[22px] shrink-0 rounded bg-folder-chip"></span>
+									<span class="min-w-0 flex-1 truncate font-mono text-[13px]">{dir}</span>
+								</button>
+							{:else}
+								<p class="px-3 py-3 text-center text-[12px] text-muted" role="status">
+									{loadingDirs ? 'Reading…' : (dirError ?? 'No sub-folders here.')}
+								</p>
+							{/each}
+						</div>
 					</div>
-				</div>
-			</section>
+				</section>
+			{/if}
 
-			<section>
-				<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">label · optional</h3>
-				<input
-					bind:value={label}
-					placeholder="Defaults to the folder name"
-					class="w-full rounded-xl border border-edge bg-card px-3 py-2.5 text-[16px] placeholder:text-faint"
-				/>
-			</section>
+			{#if !machineId}
+				<section>
+					<h3 class="mb-1.5 font-mono text-[10.5px] text-muted">label · optional</h3>
+					<input
+						bind:value={label}
+						placeholder="Defaults to the folder name"
+						class="w-full rounded-xl border border-edge bg-card px-3 py-2.5 text-[16px] placeholder:text-faint"
+					/>
+				</section>
+			{/if}
 
 			<button
 				class="flex w-full items-center justify-center gap-2 rounded-[14px] bg-ink px-4 py-[15px] text-[16px] font-semibold text-card disabled:opacity-50"
-				disabled={!kind || spawning || (kind === 'omp' && !prompt.trim())}
+				disabled={!canStart}
 				onclick={start}
 			>
 				{#if spawning}<Spinner size={15} label="Starting" />{/if}
 				{spawning
 					? 'Starting…'
 					: kind === 'omp'
-						? `Start OMP and send in ${cwd || '~'}`
-						: `Start ${kind || 'agent'} in ${cwd || '~'}`}
+						? `Start OMP and send in ${selectedFolder || '~'}`
+						: `Start ${kind || 'agent'} in ${selectedFolder || '~'}`}
 			</button>
 
 			{#if error}
 				<p class="rounded-[10px] bg-danger-bg px-3 py-2.5 text-[12.5px] text-danger-ink">{error}</p>
 			{/if}
-
-			<p class="pb-2 text-center text-[11px] text-faint">
-				workspace.create → agent.start · first-run prompts open as a picker
-			</p>
 		</div>
 	</div>
 {/if}

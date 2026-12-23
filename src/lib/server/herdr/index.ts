@@ -118,33 +118,41 @@ export function getClient(): HerdrClient {
 }
 
 let coreMachinesAt = 0;
+let coreMachinesPending: Promise<void> | undefined;
 
 /**
  * herdr-core's machines as bordr machines. Throttled: the tree asks on every
  * poll, and the list changes only when someone runs `hc machine add`.
  */
 async function loadCoreMachines(): Promise<void> {
+	if (coreMachinesPending) return coreMachinesPending;
 	const herdr = getClient();
 	if (!(herdr instanceof CoreClient) || Date.now() - coreMachinesAt < 10_000) return;
 	coreMachinesAt = Date.now();
-	try {
-		const machines = await herdr.machines();
-		setCoreMachines(
-			machines
-				// Core's machine names are `a-z 0-9 - _ .`; anything else is not ours to address.
-				.filter((m) => /^[a-z0-9._-]{1,32}$/.test(m.name))
-				.map((m) => ({
-					id: m.name,
-					label: m.name,
-					target: m.target ?? m.name,
-					session: 'core',
-					enabled: true,
-					core: { socket: herdr.socketPath, state: m.state ?? 'unknown' }
-				}))
-		);
-	} catch {
-		coreMachinesAt = 0; // core down: try again on the next ask
-	}
+	coreMachinesPending = herdr
+		.machines()
+		.then((machines) => {
+			setCoreMachines(
+				machines
+					// Core's machine names are `a-z 0-9 - _ .`; anything else is not ours to address.
+					.filter((m) => /^[a-z0-9._-]{1,32}$/.test(m.name))
+					.map((m) => ({
+						id: m.name,
+						label: m.name,
+						target: m.target ?? m.name,
+						session: 'core',
+						enabled: true,
+						core: { socket: herdr.socketPath, state: m.state ?? 'unknown' }
+					}))
+			);
+		})
+		.catch(() => {
+			coreMachinesAt = 0; // core down: try again on the next ask
+		})
+		.finally(() => {
+			coreMachinesPending = undefined;
+		});
+	return coreMachinesPending;
 }
 
 /**
