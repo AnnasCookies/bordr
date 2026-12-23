@@ -2,7 +2,13 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_TAIL_BYTES, cacheStats, readTranscriptTail } from './tail';
+import {
+	MAX_TAIL_BYTES,
+	QUESTION_LINES_BYTES,
+	cacheStats,
+	readQuestionLines,
+	readTranscriptTail
+} from './tail';
 
 /**
  * Paths whose stat() should report more bytes than the file holds — the
@@ -152,5 +158,30 @@ describe('readTranscriptTail', () => {
 		const { entries, bytes } = cacheStats();
 		expect(bytes).toBeLessThanOrEqual(96 * 1_048_576);
 		expect(entries).toBeLessThan(14);
+	});
+});
+
+describe('readQuestionLines', () => {
+	const ask =
+		'{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async"}}';
+	const typed = '{"type":"response_item","payload":{"type":"message","role":"user","content":[]}}';
+	const work = '{"type":"response_item","payload":{"type":"function_call","name":"exec"}}';
+
+	it('keeps only the lines that ask or answer, in order', async () => {
+		const p = join(DIR, 'questions.jsonl');
+		writeFileSync(p, [work, ask, work, work, typed, work].join('\n') + '\n');
+		expect(await readQuestionLines(p)).toBe([ask, typed].join('\n'));
+	});
+
+	it('keeps the newest lines when there are more than it holds', async () => {
+		const p = join(DIR, 'many-questions.jsonl');
+		const filler = (n: number) =>
+			`{"type":"response_item","payload":{"type":"message","role":"user","n":${n},"pad":"${'x'.repeat(1000)}"}}`;
+		const count = Math.ceil(QUESTION_LINES_BYTES / 1000) + 50;
+		writeFileSync(p, Array.from({ length: count }, (_, n) => filler(n)).join('\n') + '\n');
+		const kept = (await readQuestionLines(p)).split('\n');
+		expect(Buffer.byteLength(kept.join('\n'))).toBeLessThanOrEqual(QUESTION_LINES_BYTES);
+		expect(kept.at(-1)).toBe(filler(count - 1));
+		expect(kept[0]).not.toBe(filler(0));
 	});
 });

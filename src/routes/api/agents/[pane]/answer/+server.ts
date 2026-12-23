@@ -11,24 +11,40 @@ import {
 } from '#lib/server/herdr/index.js';
 import {
 	asyncQuestionKey,
+	findPendingAsk,
 	keysForOption,
 	parsePicker,
-	pendingAsk,
 	type Picker
 } from '#lib/server/picker.js';
 import { adapterFor } from '#lib/server/transcript/index.js';
 import { resolveLocalTranscript } from '#lib/server/transcript/resolve.js';
 import { parsePane } from '#lib/server/herdr/address.js';
-import { ensureConnection, remoteTranscriptTail } from '#lib/server/herdr/connections.js';
-import { readTranscriptTail, DEFAULT_TAIL_BYTES } from '#lib/server/transcript/tail.js';
+import {
+	ensureConnection,
+	remoteQuestionLines,
+	remoteTranscriptTail
+} from '#lib/server/herdr/connections.js';
+import {
+	readQuestionLines,
+	readTranscriptTail,
+	DEFAULT_TAIL_BYTES
+} from '#lib/server/transcript/tail.js';
 import type { RequestHandler } from './$types';
 
 const MAX_TEXT = 2000;
 // eslint-disable-next-line no-control-regex -- refusing control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-/** A transcript question belongs to the same immutable source as every subsequent key. */
-async function transcriptAsk(paneId: string, scope: string): Promise<Picker | null> {
+/**
+ * A transcript question belongs to the same immutable source as every subsequent key.
+ * `visible` is the screen just read: a question codex has parked is looked
+ * for further back only while the screen says one is (`findPendingAsk`).
+ */
+async function transcriptAsk(
+	paneId: string,
+	scope: string,
+	visible: string
+): Promise<Picker | null> {
 	const raw = await rawAgent(paneId, scope);
 	if (!raw) return null;
 	const harness = String(raw.agent ?? '');
@@ -38,29 +54,50 @@ async function transcriptAsk(paneId: string, scope: string): Promise<Picker | nu
 	const { machineId } = parsePane(paneId);
 	const adapter = adapterFor(harness, { remote: Boolean(machineId) });
 	if (!sessionId || !adapter) return null;
+	const further = (read: () => Promise<string | null>) => async () => {
+		if (harness !== 'codex') return null;
+		const lines = await read();
+		return lines === null ? null : adapter.parse(lines);
+	};
 	if (machineId) {
 		const connection = await ensureConnection(machineId);
-		if (connection && connection.client.sourceScope !== scope)
-			throw error(409, 'the pane target changed');
-		const transcript = connection
-			? await remoteTranscriptTail(connection.machine, harness, sessionId, DEFAULT_TAIL_BYTES)
-			: null;
-		return transcript === null ? null : pendingAsk(adapter.parse(transcript));
+		if (!connection) return null;
+		if (connection.client.sourceScope !== scope) throw error(409, 'the pane target changed');
+		const transcript = await remoteTranscriptTail(
+			connection.machine,
+			harness,
+			sessionId,
+			DEFAULT_TAIL_BYTES
+		);
+		if (transcript === null) return null;
+		return findPendingAsk(
+			adapter.parse(transcript),
+			visible,
+			further(() => remoteQuestionLines(connection.machine, harness, sessionId))
+		);
 	}
 	const path = await resolveLocalTranscript(adapter, paneId, harness, sessionId);
 	if (!path) return null;
-	return pendingAsk(adapter.parse((await readTranscriptTail(path)).text));
+	return findPendingAsk(
+		adapter.parse((await readTranscriptTail(path)).text),
+		visible,
+		further(() => readQuestionLines(path))
+	);
 }
 
 /** Opening a collapsed question is navigation, not permission to answer what it reveals. */
-async function openAsyncQuestion(paneId: string, scope: string): Promise<Picker | null> {
+async function openAsyncQuestion(
+	paneId: string,
+	scope: string
+): Promise<{ picker: Picker; screen: string } | null> {
 	const key = asyncQuestionKey(await readVisible(paneId, scope));
 	if (!key) return null;
 	await sendKeys(paneId, [key], scope);
 	for (let attempt = 0; attempt < 3; attempt++) {
 		await new Promise((r) => setTimeout(r, 400));
-		const opened = parsePicker(await readVisible(paneId, scope));
-		if (opened) return opened;
+		const screen = await readVisible(paneId, scope);
+		const opened = parsePicker(screen);
+		if (opened) return { picker: opened, screen };
 	}
 	throw error(409, "codex's question opened but could not be read — answer it in terminal view");
 }
@@ -76,14 +113,16 @@ function rowFor(picker: Picker, label: string) {
 	return prefixes.length === 1 ? prefixes[0] : undefined;
 }
 
-function sameOpenedQuestion(original: Picker, opened: Picker): boolean {
-	const normal = (value: string | null) => value?.replace(/\s+/g, ' ').trim();
-	if (
-		!original.question ||
-		normal(original.question) !== normal(opened.question) ||
-		original.multi !== opened.multi
-	)
-		return false;
+/** Every character but whitespace, in order: a wrapped question reads as the one it came from. */
+const squash = (text: string) => text.replace(/\s+/g, '');
+
+function sameOpenedQuestion(original: Picker, opened: Picker, screen: string): boolean {
+	if (!original.question || !opened.question || original.multi !== opened.multi) return false;
+	// A question too long for one row wraps, and the parsed picker keeps one
+	// row of it (the one with the "?"). So the whole question must be on the
+	// opened screen, and the row read as the question must be part of it.
+	const asked = squash(original.question);
+	if (!squash(screen).includes(asked) || !asked.includes(squash(opened.question))) return false;
 	const matched = original.options.map((option) => rowFor(opened, option.label));
 	if (matched.some((row) => row === undefined)) return false;
 	const ids = new Set(matched.map((row) => row!.index));
@@ -179,7 +218,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	// Kept as text too: a question set is recognised by its tab strip, which the
 	// parsed picker does not always carry.
 	let shown = await read();
-	let picker = parsePicker(shown) ?? (await transcriptAsk(params.pane, scope));
+	let picker = parsePicker(shown) ?? (await transcriptAsk(params.pane, scope, shown));
 	if (!picker) throw error(409, 'no picker on screen');
 	if (
 		(dialog !== undefined && dialog !== pickerIdentity(picker)) ||
@@ -195,11 +234,11 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		if (!wanted) throw error(409, `option ${index} is not on screen`);
 		const opened = await openAsyncQuestion(params.pane, scope);
 		if (opened) {
-			if (!sameOpenedQuestion(picker, opened))
+			if (!sameOpenedQuestion(picker, opened.picker, opened.screen))
 				throw error(409, 'the question changed when its dialog was opened');
-			const row = rowFor(opened, wanted.label);
+			const row = rowFor(opened.picker, wanted.label);
 			if (!row) throw error(409, 'the question on screen does not offer that answer');
-			picker = opened;
+			picker = opened.picker;
 			index = row.index;
 			// Read inside `openAsyncQuestion`; codex draws no tab strip to keep.
 			shown = '';
@@ -221,7 +260,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 		let still: Picker | null = picker;
 		for (let attempt = 0; attempt < 2 && still; attempt++) {
 			await new Promise((r) => setTimeout(r, 1_500));
-			still = await transcriptAsk(params.pane, scope);
+			still = await transcriptAsk(params.pane, scope, await read());
 		}
 		return json({ ok: true, chose: wanted.label, outcome: still ? 'unknown' : 'accepted' });
 	}

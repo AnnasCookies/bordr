@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,8 @@ const fixture = vi.hoisted(() => ({
 	raw: {} as Record<string, unknown>,
 	visible: '',
 	tail: '',
-	head: ''
+	head: '',
+	questions: ''
 }));
 vi.mock('#lib/server/herdr/index.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/herdr/index.js')>()),
@@ -30,7 +31,8 @@ vi.mock('#lib/server/herdr/connections.js', () => ({
 		_session: string,
 		_bytes: number,
 		head = false
-	) => (head ? fixture.head : fixture.tail.slice(-_bytes))
+	) => (head ? fixture.head : fixture.tail.slice(-_bytes)),
+	remoteQuestionLines: async () => fixture.questions
 }));
 import { GET } from '../../routes/api/agents/[pane]/+server';
 import { toSummary } from '#lib/server/herdr/index.js';
@@ -200,4 +202,61 @@ it('shows a quiet Codex welcome only while the idle screen contains no real outp
 	const failed = await read();
 	expect(failed.messages[0].text).toContain('Connection failed');
 	expect(failed.messages[0].text).not.toContain('\u2800');
+});
+
+describe('a question codex parked behind more than the window', () => {
+	const question = JSON.stringify({
+		type: 'response_item',
+		payload: {
+			type: 'function_call',
+			name: 'request_user_input_async',
+			call_id: 'call_1',
+			arguments: JSON.stringify({
+				questions: [{ title: 'Where will you test Sera?', options: ['Staging', 'Local'] }]
+			})
+		}
+	});
+	const work = (n: number) =>
+		JSON.stringify({
+			type: 'response_item',
+			payload: {
+				type: 'message',
+				role: 'assistant',
+				content: [{ type: 'output_text', text: `Checked part ${n}.` }]
+			}
+		});
+	// The test reads a 1024-byte window; this is several times that.
+	const transcript = [question, ...Array.from({ length: 40 }, (_, n) => work(n))].join('\n') + '\n';
+	const collapsed = [
+		'• Checked part 39.',
+		'',
+		'  ? 1 question',
+		'    shift+← to answer',
+		'',
+		'› Ask Codex to do anything'
+	].join('\n');
+
+	it('offers the question while the screen shows it parked', async () => {
+		await local('codex', transcript);
+		fixture.visible = collapsed;
+		const detail = await read();
+		expect(detail.picker?.question).toBe('Where will you test Sera?');
+		expect(detail.picker?.answer).toBe('text');
+		expect(detail.status).toBe('blocked');
+	});
+
+	it('offers nothing from further back once the screen no longer shows it', async () => {
+		await local('codex', transcript);
+		fixture.visible = '› Ask Codex to do anything';
+		expect((await read()).picker).toBeNull();
+	});
+
+	it('reads the question lines on the machine a remote session runs on', async () => {
+		await local('codex', transcript);
+		fixture.raw.pane_id = 'remote~fixture';
+		fixture.tail = transcript.slice(-1024);
+		fixture.questions = question;
+		fixture.visible = collapsed;
+		expect((await read('remote~fixture')).picker?.question).toBe('Where will you test Sera?');
+	});
 });

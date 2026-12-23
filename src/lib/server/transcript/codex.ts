@@ -73,40 +73,44 @@ function askFrom(payload: Payload): Message['ask'] | null {
 	}
 }
 
-// Codex 0.177 sends the actual answer as a tagged user message after
-// acknowledging the tool. Consume it before injected context is filtered out.
-function clearAnsweredQuestions(text: string, questions: Map<string, Message>): void {
-	const reply =
-		/^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/.exec(
-			text.trim()
-		);
-	if (!reply) return;
-	let rows: unknown;
+const QUESTION_REPLY =
+	/^<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>$/;
+
+/**
+ * The calls whose question a reply answers.
+ *
+ * codex 0.155 records the answer to a parked question as a user message of
+ * its own, naming the question as `[tool, call_id, index]`:
+ * `<send_user_message_question_reply>[{"answer":"Red","questionItemId":
+ * "[\"request_user_input_async\",\"call_1\",0]"}]</send_user_message_question_reply>`.
+ * Being one lone wrapper it is hidden as scaffolding, so without this the
+ * question it answers stayed "pending" for as long as it was in the window.
+ * Only index 0 counts: `askFrom` offers a call's first question alone.
+ */
+function answeredCalls(text: string): string[] {
+	const reply = QUESTION_REPLY.exec(text.trim());
+	if (!reply) return [];
+	let items: unknown;
 	try {
-		rows = JSON.parse(reply[1]);
+		items = JSON.parse(reply[1]);
 	} catch {
-		return;
+		return [];
 	}
-	if (!Array.isArray(rows)) return;
-	for (const row of rows) {
-		if (
-			typeof row?.answer !== 'string' ||
-			!row.answer.trim() ||
-			typeof row.questionItemId !== 'string'
-		)
-			continue;
+	if (!Array.isArray(items)) return [];
+	return items.flatMap((item: unknown) => {
+		if (typeof item !== 'object' || item === null || !('questionItemId' in item)) return [];
+		const id = item.questionItemId;
+		if (typeof id !== 'string') return [];
+		let parts: unknown;
 		try {
-			const item = JSON.parse(row.questionItemId);
-			if (!Array.isArray(item) || item[0] !== 'request_user_input_async' || item[2] !== 0) continue;
-			const question = questions.get(item[1]);
-			if (!question?.ask || question.ask.question !== row.question) continue;
-			delete question.ask;
-			questions.delete(item[1]);
+			parts = JSON.parse(id);
 		} catch {
-			// A malformed item cannot identify a question.
-			continue;
+			return [];
 		}
-	}
+		if (!Array.isArray(parts)) return [];
+		const [, callId, index] = parts;
+		return typeof callId === 'string' && index === 0 ? [callId] : [];
+	});
 }
 
 // The async tool can acknowledge a question before the user answers it.
@@ -232,7 +236,8 @@ export const codexAdapter: Adapter = {
 	parse(jsonl: string): Message[] {
 		const messages: Message[] = [];
 		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
-		const questions = new Map<string, Message>();
+		/** Each question asked, by its call, so a later reply can retire it. */
+		const asked = new Map<string, Message>();
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -276,7 +281,12 @@ export const codexAdapter: Adapter = {
 					messages.push(fromBlocks(role, blocks, undefined, at));
 					continue;
 				}
-				if (role === 'user' && questions.size) clearAnsweredQuestions(text, questions);
+				if (role === 'user') {
+					for (const callId of answeredCalls(text)) {
+						const question = asked.get(callId);
+						if (question) delete question.ask;
+					}
+				}
 				if (!text.trim() || (role === 'user' && isInjectedContext(text))) continue;
 				messages.push(
 					role === 'assistant'
@@ -289,10 +299,9 @@ export const codexAdapter: Adapter = {
 			if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
 				const id = payload.call_id;
 				if (!id) continue;
-				const question = questions.get(id);
+				const question = asked.get(id);
 				if (question && hasAnswers(payload.output)) {
 					delete question.ask;
-					questions.delete(id);
 				}
 				const tool = pending.get(id);
 				if (!tool) continue; // The call may be outside the tail we read.
@@ -330,7 +339,7 @@ export const codexAdapter: Adapter = {
 			const last = messages.at(-1);
 			if (ask || last?.role !== 'assistant' || !last.blocks || last.ask) {
 				const message = fromBlocks('assistant', [tool], ask ?? undefined, at);
-				if (ask && payload.call_id) questions.set(payload.call_id, message);
+				if (ask && payload.call_id) asked.set(payload.call_id, message);
 				messages.push(message);
 			} else {
 				last.blocks.push(tool);

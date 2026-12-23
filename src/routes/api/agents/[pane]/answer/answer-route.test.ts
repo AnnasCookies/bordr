@@ -46,14 +46,29 @@ const CODEX_ASK = {
 	question: 'Where will you test Sera?',
 	options: ['Existing staging site', 'Local preview']
 };
+/**
+ * Whether the 1 MB window still holds the question. codex parks a question
+ * and keeps working, so it can fall out of the window while it waits; the
+ * question lines from further back (`readQuestionLines`) always hold it.
+ */
+const transcript = vi.hoisted(() => ({ windowHasAsk: true, furtherReads: 0 }));
 vi.mock('#lib/server/transcript/index.js', () => ({
-	adapterFor: () => ({ parse: () => [{ role: 'assistant', text: '', ask: CODEX_ASK }] })
+	adapterFor: () => ({
+		parse: (text: string) =>
+			text === 'further' || transcript.windowHasAsk
+				? [{ role: 'assistant', text: '', ask: CODEX_ASK }]
+				: [{ role: 'assistant', text: 'Still checking.' }]
+	})
 }));
 vi.mock('#lib/server/transcript/resolve.js', () => ({
 	resolveLocalTranscript: async () => '/tmp/codex-session.jsonl'
 }));
 vi.mock('#lib/server/transcript/tail.js', () => ({
-	readTranscriptTail: async () => ({ text: '' }),
+	readTranscriptTail: async () => ({ text: 'window' }),
+	readQuestionLines: async () => {
+		transcript.furtherReads++;
+		return 'further';
+	},
 	DEFAULT_TAIL_BYTES: 1
 }));
 
@@ -297,6 +312,59 @@ describe('answer route: codex questions', () => {
 			agent: 'codex',
 			agent_session: { value: 'session-1' }
 		} as never);
+		transcript.windowHasAsk = true;
+		transcript.furtherReads = 0;
+	});
+
+	/** Reported 2026-12-23: 3.4 MB of tool output after the question, and "no picker on screen". */
+	it('answers a parked question the transcript window no longer holds', async () => {
+		transcript.windowHasAsk = false;
+		const collapsed = CODEX_COLLAPSED.replace('alt + ↑', 'shift + ←');
+		herdr.screens.push(collapsed, collapsed, CODEX_OPENED, CODEX_IDLE);
+		const result = await answer(2);
+		expect(herdr.sent).toEqual([['shift+left'], ['down', 'enter']]);
+		expect(result).toMatchObject({ chose: 'Local preview', outcome: 'accepted' });
+	});
+
+	it('looks no further back than the window when nothing on screen is parked', async () => {
+		transcript.windowHasAsk = false;
+		herdr.screens.push(CODEX_IDLE, CODEX_IDLE);
+		await expect(answer(2)).rejects.toMatchObject({ status: 409 });
+		expect(transcript.furtherReads).toBe(0);
+		expect(herdr.sent).toEqual([]);
+	});
+
+	it('refuses an opened question that ends the same way but is not the whole question asked', async () => {
+		const before = CODEX_ASK.question;
+		CODEX_ASK.question = 'The staging deploy failed. Where will you test Sera?';
+		try {
+			herdr.screens.push(CODEX_COLLAPSED, CODEX_COLLAPSED, CODEX_OPENED);
+			await expect(answer(2)).rejects.toMatchObject({ status: 409 });
+			expect(herdr.sent).toEqual([['alt+up']]);
+		} finally {
+			CODEX_ASK.question = before;
+		}
+	});
+
+	it('answers a question too long for one row, which the opened dialog wraps', async () => {
+		const question =
+			'Where will you test Sera? The staging site needs a deploy first, and the local preview ' +
+			'runs from the main worktree, so pick the one whose build you will actually look at.';
+		const opened = CODEX_OPENED.replace(
+			'  Where will you test Sera?',
+			'  Where will you test Sera? The staging site needs a deploy first, and the local preview\n' +
+				'  runs from the main worktree, so pick the one whose build you will actually look at.'
+		);
+		const before = CODEX_ASK.question;
+		CODEX_ASK.question = question;
+		try {
+			herdr.screens.push(CODEX_COLLAPSED, CODEX_COLLAPSED, opened, CODEX_IDLE);
+			const result = await answer(2);
+			expect(herdr.sent).toEqual([['alt+up'], ['down', 'enter']]);
+			expect(result.outcome).toBe('accepted');
+		} finally {
+			CODEX_ASK.question = before;
+		}
 	});
 
 	it('opens a collapsed question and answers it with its digit, not a typed prompt', async () => {

@@ -181,6 +181,35 @@ describe('codex adapter: request_user_input', () => {
 		);
 		expect(pendingAsk(answered)).toBeNull();
 	});
+
+	/** codex 0.155's own record of an answer, one wrapper per question answered. */
+	const reply = (callId: string, index: number) =>
+		user(
+			'<send_user_message_question_reply>\n' +
+				JSON.stringify([
+					{
+						answer: 'Green',
+						question: 'Which colour?',
+						questionItemId: JSON.stringify(['request_user_input_async', callId, index])
+					}
+				]) +
+				'\n</send_user_message_question_reply>'
+		);
+	const asked = call({ questions: [{ title: 'Which colour?', options: ['Red', 'Green'] }] });
+
+	it('is no longer pending once codex records the answer to it', async () => {
+		const { pendingAsk } = await import('../picker');
+		const messages = codexAdapter.parse(asked + '\n' + reply('c1', 0));
+		expect(pendingAsk(messages)).toBeNull();
+		// The reply is codex's record, not something the person typed.
+		expect(messages.filter((m) => m.role === 'user')).toEqual([]);
+	});
+
+	it('stays pending when the reply answers another call, or a later question of this one', async () => {
+		const { pendingAsk } = await import('../picker');
+		for (const other of [reply('c2', 0), reply('c1', 1)])
+			expect(pendingAsk(codexAdapter.parse(asked + '\n' + other))?.question).toBe('Which colour?');
+	});
 });
 
 describe('Codex work in the conversation', () => {
@@ -277,7 +306,7 @@ describe('Codex images and answers', () => {
 		expect(m?.text).toContain('Image unavailable');
 		expect(JSON.stringify(m)).not.toContain('example.org');
 	});
-	it('clears only the question with a matching answer, not an async acknowledgement', async () => {
+	it('clears a question when its own result carries the answer, not an async acknowledgement', async () => {
 		const { pendingAsk } = await import('../picker');
 		const ask = {
 			type: 'function_call',
@@ -290,27 +319,6 @@ describe('Codex images and answers', () => {
 			call_id,
 			output
 		});
-		const reply = (id: string) => ({
-			type: 'message',
-			role: 'user',
-			content: [
-				{
-					type: 'input_text',
-					text:
-						'<send_user_message_question_reply>\n' +
-						JSON.stringify([
-							{
-								answer: 'Red',
-								question: 'Which?',
-								questionItemId: JSON.stringify(['request_user_input_async', id, 0])
-							}
-						]) +
-						'\n</send_user_message_question_reply>'
-				}
-			]
-		});
-		expect(pendingAsk(parse(ask, reply('other')))).not.toBeNull();
-		expect(pendingAsk(parse(ask, result('id', '{"accepted":true}'), reply('id')))).toBeNull();
 		const answers = JSON.stringify({ answers: { q: { answers: ['Red'] } } });
 		expect(pendingAsk(parse(ask, result('id', 'queued')))).not.toBeNull();
 		expect(pendingAsk(parse(ask, result('other', answers)))).not.toBeNull();
