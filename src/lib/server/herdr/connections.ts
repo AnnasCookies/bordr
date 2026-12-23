@@ -692,6 +692,13 @@ function remember(key: string, entry: CachedImage): void {
 const MARK = '@@bordr';
 
 /**
+ * A file's fingerprint, size first as both ends read it. The modified time has
+ * its fraction and the inode is there because a screenshot of a fixed size can
+ * be written over within one second. No spaces: the reply is split on them.
+ */
+const IMAGE_SIG = '%s:%.Y:%i';
+
+/**
  * The far side: for each `path sig` pair, resolve links, check the REAL file
  * (named `*.ext`, not hidden, a regular file, within `$MAX`), and print one
  * marked line: `-` when it cannot be shown, `= sig` when it is unchanged since
@@ -722,7 +729,7 @@ const IMAGE_SCRIPT = [
 	'T=$(realpath -e /proc/self/fd/3 2>/dev/null) || T=$R',
 	`[ "$T" = "$R" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
 	// Sized once open, so the size is of what will be sent.
-	'S=$(stat -L -c %s:%Y /proc/self/fd/3 2>/dev/null) || S=$(stat -c %s:%Y -- "$R")',
+	`S=$(stat -L -c ${IMAGE_SIG} /proc/self/fd/3 2>/dev/null) || S=$(stat -c ${IMAGE_SIG} -- "$R")`,
 	`[ "\${S%%:*}" -le "$MAX" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
 	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"`,
 	`elif [ "\${S%%:*}" -gt "$LEFT" ]; then echo "${MARK} ~"`,

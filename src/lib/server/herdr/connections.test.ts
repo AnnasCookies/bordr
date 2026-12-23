@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+	chmodSync,
+	mkdtempSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -467,6 +475,32 @@ describe('remoteImages', () => {
 			const pending = remoteImages(MACHINE, [path], 2_000_000);
 			expect(runForReal()).toContain('@@bordr + 1000:');
 			expect((await pending).get(path)?.src).toBe(dataUrl(old));
+		});
+
+		it('tells apart two pictures of one size written in the same second', async () => {
+			vi.useFakeTimers();
+			const { remoteImages } = await import('./connections');
+			const path = join(base, 'shot.png');
+			const write = (fill: number, seconds: number) => {
+				const bytes = Buffer.alloc(1000, fill);
+				writeFileSync(path, bytes);
+				utimesSync(path, seconds, seconds);
+				return dataUrl(bytes);
+			};
+			const before = write(1, 1_700_000_000.1);
+			const first = remoteImages(MACHINE, [path], 2_000_000);
+			runForReal();
+			expect((await first).get(path)?.src).toBe(before);
+			const after = write(2, 1_700_000_000.8);
+			vi.advanceTimersByTime(31_000);
+			const second = remoteImages(MACHINE, [path], 2_000_000);
+			runForReal();
+			expect((await second).get(path)?.src).toBe(after);
+			// Left alone, it is recognised and not sent again.
+			vi.advanceTimersByTime(31_000);
+			const third = remoteImages(MACHINE, [path], 2_000_000);
+			expect(runForReal()).toContain('@@bordr = 1000:');
+			expect((await third).get(path)?.src).toBe(after);
 		});
 	});
 });
