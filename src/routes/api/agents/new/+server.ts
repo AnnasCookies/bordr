@@ -119,7 +119,11 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (machineId) {
 			paneId = await startRemoteAgent(machineId, kind, cwd?.trim() ?? '');
 			if (!(await waitForActiveAgent(paneId))) {
-				throw error(504, `${kind} did not become ready on ${machineId} (pane ${paneId})`);
+				// Left running: a slow agent may still be starting in it.
+				throw error(
+					504,
+					`${kind} did not become ready on ${machineId}. It may not be installed there, or may still be starting: check pane ${paneId} before trying again.`
+				);
 			}
 			return json({ ok: true, paneId });
 		}

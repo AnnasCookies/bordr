@@ -165,3 +165,35 @@ it('starts Codex in the remote shell and returns the remote pane address', async
 	expect(fixture.waitForActiveAgent).toHaveBeenCalledWith('tm-dev~t3');
 	expect(fixture.request).not.toHaveBeenCalled();
 });
+
+it.each([
+	['claude', ['--settings', 'x; id']],
+	['claude; id', []]
+])('types nothing on another machine for %s %j', async (kind, args) => {
+	vi.mocked(coreCall).mockResolvedValue({});
+	const client = new CoreClient('/fixture/core.sock', undefined, '', 'tm-dev');
+	await expect(client.startAgent(kind, '/remote/home', args)).rejects.toMatchObject({
+		code: 'unsupported'
+	});
+	const methods = vi.mocked(coreCall).mock.calls.map(([, method]) => method);
+	expect(methods).not.toContain('terminal.run');
+	expect(methods).not.toContain('terminal.send');
+});
+
+it('says where to look when a remote agent never becomes ready', async () => {
+	fixture.listMachines.mockReturnValue([host]);
+	fixture.clientFor.mockResolvedValue(
+		new CoreClient('/fixture/core.sock', undefined, '', 'tm-dev')
+	);
+	fixture.waitForActiveAgent.mockResolvedValueOnce(false);
+	vi.mocked(coreCall).mockImplementation(async (_socket, method) => {
+		if (method === 'machine.exec') {
+			return { code: 0, stdout: Buffer.from('/remote/home\0/remote/home').toString('base64') };
+		}
+		return method === 'terminal.run' ? { address: 'tm-dev/t3' } : {};
+	});
+	await expect(post({ kind: 'grok', machineId: 'tm-dev' })).rejects.toMatchObject({
+		status: 504,
+		body: { message: expect.stringMatching(/may not be installed there.*check pane tm-dev~t3/) }
+	});
+});
