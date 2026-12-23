@@ -651,6 +651,13 @@ const IMAGE_CHECK_MS = 30_000;
 const IMAGE_RETRY_MS = 60_000;
 /** Bytes of fetched pictures kept, oldest dropped first. */
 const IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
+/**
+ * Bytes of pictures one call may send, before base64 adds a third. Core returns
+ * only the first 8 MB a command writes and `runOn` gives ssh 20 s, and a reply
+ * cut short loses every picture in it. Must stay above the most one picture may
+ * be (`MAX_INLINE_BYTES` in sent-files.ts), or a picture that size would never have room.
+ */
+const IMAGE_CALL_BYTES = 3_000_000;
 
 /** What one picture on another machine came to: `src` null when it could not be shown. */
 type CachedImage = { at: number; sig: string; src: string | null; bytes: number };
@@ -688,15 +695,18 @@ const MARK = '@@bordr';
  * The far side: for each `path sig` pair, resolve links, check the REAL file
  * (named `*.ext`, not hidden, a regular file, within `$MAX`), and print one
  * marked line: `-` when it cannot be shown, `= sig` when it is unchanged since
- * `sig`, or `+ sig ext base64` with its bytes. `cygpath` turns a Windows
- * `D:\…` into Git Bash's `/d/…`; elsewhere the path is used as it is.
+ * `sig`, `~` when this call has no room left for it, or `+ sig ext base64` with
+ * its bytes. `cygpath` turns a Windows `D:\…` into Git Bash's `/d/…`; elsewhere
+ * the path is used as it is.
  *
  * shortcut: GNU `realpath -e`, `stat -c` and `base64 -w0`, so Linux and Git
  * Bash only; a macOS machine gets no pictures. Upgrade with a BSD branch if one
  * joins the fleet.
  */
 const IMAGE_SCRIPT = [
-	'MAX=$1; shift',
+	// The bare `echo` ends anything a login profile printed without a newline,
+	// which would otherwise hide the first picture's line, and so the whole batch.
+	`echo; MAX=$1; LEFT=${IMAGE_CALL_BYTES}; shift`,
 	'while [ $# -gt 1 ]; do',
 	'P=$1; K=$2; shift 2',
 	'command -v cygpath >/dev/null 2>&1 && P=$(cygpath -u -- "$P")',
@@ -713,7 +723,9 @@ const IMAGE_SCRIPT = [
 	`exec 3<"$R" || { echo "${MARK} -"; continue; }`,
 	'T=$(realpath -e /proc/self/fd/3 2>/dev/null) || T=$R',
 	`[ "$T" = "$R" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
-	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"; else echo "${MARK} + $S \${N##*.} $(base64 -w0 <&3)"; fi`,
+	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"`,
+	`elif [ "\${S%%:*}" -gt "$LEFT" ]; then echo "${MARK} ~"`,
+	`else LEFT=$((LEFT - \${S%%:*})); echo "${MARK} + $S \${N##*.} $(base64 -w0 <&3)"; fi`,
 	'exec 3<&-',
 	'done'
 ].join('\n');
@@ -724,10 +736,11 @@ const IMAGE_SCRIPT = [
  *
  * Read over the same connection as the transcript, in ONE ssh call for every
  * path that needs looking at: the page polls every few seconds and a pane can
- * hold a dozen pictures. Each file's size and modified time come back with
- * it, so an unchanged file is not sent again, and one written over under the
- * same name (a screenshot tool's fixed name) is. A fetched picture is trusted
- * for 30 s, a failure for a minute.
+ * hold a dozen pictures. A call sends only so much, so a large batch arrives
+ * over several polls, in the order asked for. Each file's size and modified
+ * time come back with it, so an unchanged file is not sent again, and one
+ * written over under the same name (a screenshot tool's fixed name) is. A
+ * fetched picture is trusted for 30 s, a failure for a minute.
  */
 export async function remoteImages(
 	machine: Machine,
@@ -756,6 +769,9 @@ export async function remoteImages(
 		if (out !== null && lines.length === stale.length) {
 			stale.forEach((path, i) => {
 				const [kind, sig = '', ext = '', data = ''] = lines[i].trim().split(' ');
+				// No room this time. What is cached, if anything, stays as it was and
+				// so still due, and the next poll asks for this one again.
+				if (kind === '~') return;
 				const key = keyOf(path);
 				const old = imageCache.get(key);
 				if (kind === '=' && old?.src) return remember(key, { ...old, at: now });

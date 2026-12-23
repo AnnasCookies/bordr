@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -369,5 +370,77 @@ describe('remoteImages', () => {
 		const cut = remoteImages(MACHINE, ['/s/e.png'], 1000);
 		answer(['+ 9:1 png AAAA']);
 		expect((await cut).size).toBe(0);
+	});
+
+	it('asks again on the next poll for a picture there was no room for', async () => {
+		const { remoteImages } = await import('./connections');
+		const first = remoteImages(MACHINE, ['/s/f.png', '/s/g.png'], 1000);
+		answer(['+ 3:1 png AAAA', '~']);
+		expect([...(await first).keys()]).toEqual(['/s/f.png']);
+		const second = remoteImages(MACHINE, ['/s/f.png', '/s/g.png'], 1000);
+		expect(command(1)).toContain(`'1000' '/s/g.png' '-'`);
+		answer(['+ 3:1 png BBBB']);
+		expect([...(await second).keys()]).toEqual(['/s/f.png', '/s/g.png']);
+	});
+
+	it('keeps showing the old picture while there is no room for the changed one', async () => {
+		vi.useFakeTimers();
+		const { remoteImages } = await import('./connections');
+		const first = remoteImages(MACHINE, ['/s/h.png'], 1000);
+		answer(['+ 3:1 png AAAA']);
+		await first;
+		vi.advanceTimersByTime(31_000);
+		const second = remoteImages(MACHINE, ['/s/h.png'], 1000);
+		answer(['~']);
+		expect((await second).get('/s/h.png')?.src).toBe('data:image/png;base64,AAAA');
+		const third = remoteImages(MACHINE, ['/s/h.png'], 1000);
+		expect(ssh.spawned).toHaveLength(3);
+		answer(['+ 3:2 png BBBB']);
+		expect((await third).get('/s/h.png')?.src).toBe('data:image/png;base64,BBBB');
+	});
+
+	/** The script itself, run by this machine's shell; it needs GNU tools, as the far side does. */
+	describe.skipIf(process.platform !== 'linux')('on the far side', { timeout: 20_000 }, () => {
+		/** Runs the newest ssh's command, answers with what it printed, and returns that. */
+		function runForReal(): string {
+			const { args, child } = ssh.spawned[ssh.spawned.length - 1];
+			const out = execFileSync('sh', ['-c', args[args.length - 1]], {
+				// The login profile is this test's own, not that of whoever runs it.
+				env: { ...process.env, HOME: base },
+				maxBuffer: 64 * 1024 * 1024
+			});
+			child.stdout.emit('data', out);
+			child.emit('exit', 0);
+			return out.toString();
+		}
+		const profile = (text: string) => writeFileSync(join(base, '.bash_profile'), text);
+		const dataUrl = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base64')}`;
+
+		it('sends a large batch over several calls, newest first, until every picture is here', async () => {
+			const { remoteImages } = await import('./connections');
+			// Ends without a newline, which must not hide the first picture's line.
+			profile(`printf 'Welcome!'`);
+			// The fifth is as big as one picture may be, so it needs most of a call.
+			const files = [900_000, 900_000, 900_000, 900_000, 2_000_000, 900_000].map((size, i) => {
+				const bytes = Buffer.alloc(size, i + 1);
+				const path = join(base, `${i}.png`);
+				writeFileSync(path, bytes);
+				return { path, bytes };
+			});
+			const paths = files.map((f) => f.path);
+			const arrived: number[] = [];
+			let found = new Map<string, { src: string }>();
+			for (let poll = 0; poll < 3; poll++) {
+				const pending = remoteImages(MACHINE, paths, 2_000_000);
+				// 3 MB of pictures is 4 MB of base64: half of what core returns.
+				expect(runForReal().length).toBeLessThan(4_100_000);
+				found = await pending;
+				expect([...found.keys()]).toEqual(paths.slice(0, found.size));
+				arrived.push(found.size);
+			}
+			expect(arrived).toEqual([3, 5, 6]);
+			for (const { path, bytes } of files)
+				expect(found.get(path)?.src === dataUrl(bytes), path).toBe(true);
+		});
 	});
 });
