@@ -122,9 +122,13 @@
 	 * back-navigation to the list for the rest of the session.
 	 */
 	$effect(() => {
-		if (page.url.searchParams.get('new') !== '1') return;
+		// Read from the address bar: `replaceState` leaves `page.url` as it was and
+		// sets a new `page.state`, so reading the parameter from `page` ran this
+		// again for ever and froze the page. `page.url` only says when to look.
+		void page.url;
+		const clean = new URL(location.href);
+		if (clean.searchParams.get('new') !== '1') return;
 		showNew = true;
-		const clean = new URL(page.url.href);
 		clean.searchParams.delete('new');
 		// `replaceState`, not `goto`: nothing is being navigated to. The URL is
 		// simply losing a parameter it has already been acted on.

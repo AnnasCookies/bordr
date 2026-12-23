@@ -1438,6 +1438,30 @@ test('terminal failure cancels empty confirmations queued behind the failed text
 	await expect.poll(() => state.keys.length).toBe(1);
 });
 
+test('the installed app’s New agent shortcut opens the sheet once and leaves the page usable', async ({
+	page
+}) => {
+	await fixture(page);
+	await page.route('**/api/agents/new', (route) =>
+		route.fulfill({ json: { machines: [{ id: 'atlas', label: 'atlas' }] } })
+	);
+	await page.goto('/?new=1');
+	const machine = page.getByRole('combobox', { name: 'machine' });
+	await machine.selectOption('atlas');
+	await page.getByRole('button', { name: 'claude', exact: true }).click();
+	await expect(page.getByRole('button', { name: /^Start claude in ~/ })).toBeEnabled();
+	expect(new URL(page.url()).search).toBe('');
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(machine).toBeHidden();
+	// A refresh of the list must not open it again.
+	await page.evaluate(
+		(agents) => window.dispatchEvent(new CustomEvent('fixture-agents', { detail: agents })),
+		agents.map((agent) => ({ ...agent, seq: 2 }))
+	);
+	await page.waitForTimeout(250);
+	await expect(machine).toBeHidden();
+});
+
 test('Home does not hide a same-word approval for a new subject during the receipt hold', async ({
 	page
 }) => {
