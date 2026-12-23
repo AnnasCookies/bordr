@@ -153,18 +153,23 @@ function toolInput(payload: Payload): Record<string, unknown> | null {
 
 function summarise(args: Record<string, unknown> | null): string {
 	if (!args) return '';
-	const first =
-		args.cmd ??
-		args.command ??
-		args.path ??
-		args.file_path ??
-		args.query ??
-		args.description ??
-		args.input;
+	const named =
+		args.cmd ?? args.command ?? args.path ?? args.file_path ?? args.query ?? args.description;
+	const first = named ?? args.input;
 	const text = Array.isArray(first) ? first.join(' ') : typeof first === 'string' ? first : '';
-	// Custom exec wraps the command in JavaScript. Keep the complete source in the disclosure.
-	const command = /\bcmd["']?\s*:\s*["'`]([^"'\n`]+)/.exec(text.slice(0, 512))?.[1];
-	return (command ?? text).slice(0, 80).replace(/\s+/g, ' ').trim();
+	// Only free-form input is wrapped: a named argument mentioning `cmd:` is what was run.
+	const wrapped = named == null ? wrappedCommand(text) : null;
+	return (wrapped ?? text).slice(0, 80).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Custom exec wraps the command in JavaScript; the complete source stays in the
+ * disclosure. Only the quote that opened the string can close it, and the
+ * closing one is not required: the slice can cut a long command off.
+ */
+function wrappedCommand(source: string): string | null {
+	const match = /\bcmd["']?\s*:\s*(["'`])((?:\\.|(?!\1)[^\\\n])+)/.exec(source.slice(0, 512));
+	return match ? match[2].replace(/\\(["'`\\])/g, '$1') : null;
 }
 
 /**

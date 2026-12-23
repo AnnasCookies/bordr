@@ -266,6 +266,33 @@ describe('Codex work in the conversation', () => {
 			{ kind: 'tool', input: { input: expect.stringContaining('pwd') }, result: { text: '/repo' } }
 		]);
 	});
+	it.each([
+		['inner quotes of the other kind', `{cmd:"rg -n 'foo bar' src"}`, "rg -n 'foo bar' src"],
+		['escaped quotes and backslashes', `{cmd:"rg \\"a b\\" C:\\\\tmp"}`, 'rg "a b" C:\\tmp'],
+		['a single-quoted string', `{cmd:'echo "hi there"'}`, 'echo "hi there"'],
+		['a template string', '{"cmd": `git log --format="%h"`}', 'git log --format="%h"'],
+		['a command the slice cuts off', `{cmd:"echo '${'a'.repeat(600)}'"}`, `echo '${'a'.repeat(74)}`]
+	])('summarises a wrapped command with %s', (_case, wrapper, summary) => {
+		const [m] = parse({
+			type: 'custom_tool_call',
+			name: 'exec',
+			call_id: 'a',
+			input: `text(await tools.exec_command(${wrapper}))`
+		});
+		expect(m.tools[0].summary).toBe(summary);
+	});
+
+	it('summarises a plain command that mentions `cmd:` as itself', () => {
+		const command = `rg "cmd: 'x'" src/lib`;
+		const [m] = parse({
+			type: 'function_call',
+			name: 'exec_command',
+			call_id: 'a',
+			arguments: JSON.stringify({ cmd: command })
+		});
+		expect(m.tools[0].summary).toBe(command);
+	});
+
 	it('ignores orphan results when reading a tail', () => {
 		expect(parse({ type: 'function_call_output', call_id: 'missing', output: 'old' })).toEqual([]);
 	});
