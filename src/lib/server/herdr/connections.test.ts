@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import {
 	chmodSync,
@@ -385,6 +385,8 @@ describe('remoteImages', () => {
 		vi.advanceTimersByTime(15_000);
 		answer([], 255);
 		await refresh;
+		// The refresh was given up on long before, so let the call itself finish.
+		await vi.advanceTimersByTimeAsync(0);
 		for (const passed of [31_000, 28_000]) {
 			vi.advanceTimersByTime(passed);
 			const shown = await remoteImages(MACHINE, ['/s/i.png'], 1000);
@@ -437,6 +439,81 @@ describe('remoteImages', () => {
 		expect(ssh.spawned).toHaveLength(3);
 		answer(['+ 3:2 png BBBB']);
 		expect((await third).get('/s/h.png')?.src).toBe('data:image/png;base64,BBBB');
+	});
+
+	it('answers with what it has when a call is slow, and shows the rest on the next poll', async () => {
+		vi.useFakeTimers();
+		const { remoteImages } = await import('./connections');
+		const first = remoteImages(MACHINE, ['/s/m.png'], 1000);
+		answer(['+ 3:1 png AAAA']);
+		await first;
+		vi.advanceTimersByTime(31_000);
+		const slow = remoteImages(MACHINE, ['/s/n.png', '/s/m.png'], 1000);
+		await vi.advanceTimersByTimeAsync(1_500);
+		expect([...(await slow).keys()]).toEqual(['/s/m.png']);
+
+		await vi.advanceTimersByTimeAsync(10_000);
+		answer(['+ 3:1 png BBBB', '= 3:1']);
+		await vi.advanceTimersByTimeAsync(0);
+		const next = await remoteImages(MACHINE, ['/s/n.png', '/s/m.png'], 1000);
+		expect([...next.keys()]).toEqual(['/s/n.png', '/s/m.png']);
+		expect(ssh.spawned).toHaveLength(2);
+	});
+
+	it('starts no second call while one is running, and waits no longer on it', async () => {
+		vi.useFakeTimers();
+		const { remoteImages } = await import('./connections');
+		const first = remoteImages(MACHINE, ['/s/o.png'], 1000);
+		await vi.advanceTimersByTimeAsync(1_500);
+		expect((await first).size).toBe(0);
+		// The same pane's next poll, and another pane's on the same machine.
+		const second = remoteImages(MACHINE, ['/s/o.png'], 1000);
+		const other = remoteImages(MACHINE, ['/s/p.png'], 1000);
+		await vi.advanceTimersByTimeAsync(1_500);
+		expect((await second).size).toBe(0);
+		expect((await other).size).toBe(0);
+		expect(ssh.spawned).toHaveLength(1);
+
+		// One that finds it running still gets the picture if it lands in time.
+		const third = remoteImages(MACHINE, ['/s/o.png'], 1000);
+		answer(['+ 3:1 png AAAA']);
+		expect((await third).size).toBe(1);
+		// Finished, it is out of the way of the next call.
+		const after = remoteImages(MACHINE, ['/s/p.png'], 1000);
+		expect(ssh.spawned).toHaveLength(2);
+		answer(['+ 3:1 png BBBB']);
+		expect((await after).size).toBe(1);
+	});
+
+	it('returns the pictures of a prompt call without waiting', async () => {
+		vi.useFakeTimers();
+		const { remoteImages } = await import('./connections');
+		const asked = Date.now();
+		const pending = remoteImages(MACHINE, ['/s/q.png'], 1000);
+		answer(['+ 3:1 png AAAA']);
+		expect((await pending).size).toBe(1);
+		expect(Date.now()).toBe(asked);
+	});
+
+	it('waits a minute after a call that could not even be started', async () => {
+		vi.useFakeTimers();
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const { remoteImages } = await import('./connections');
+			vi.mocked(spawn).mockImplementationOnce(() => {
+				throw new Error('spawn E2BIG');
+			});
+			expect((await remoteImages(MACHINE, ['/s/r.png'], 1000)).size).toBe(0);
+			expect(logged).toHaveBeenCalledOnce();
+			vi.advanceTimersByTime(59_000);
+			await remoteImages(MACHINE, ['/s/r.png'], 1000);
+			expect(ssh.spawned).toHaveLength(0);
+			vi.advanceTimersByTime(2_000);
+			void remoteImages(MACHINE, ['/s/r.png'], 1000);
+			expect(ssh.spawned).toHaveLength(1);
+		} finally {
+			logged.mockRestore();
+		}
 	});
 
 	/** The script itself, run by this machine's shell; it needs GNU tools, as the far side does. */

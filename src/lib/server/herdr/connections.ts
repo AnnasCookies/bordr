@@ -658,6 +658,13 @@ const IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
  * be (`MAX_INLINE_BYTES` in sent-files.ts), or a picture that size would never have room.
  */
 const IMAGE_CALL_BYTES = 3_000_000;
+/**
+ * How long a conversation waits for its pictures before it is shown without
+ * them. One file on cold or network storage can hold a call for most of the
+ * 20 s `runOn` allows, and the text must not wait on that: the page polls every
+ * 2 s, so a picture that comes later shows on a later poll.
+ */
+const IMAGE_WAIT_MS = 1_500;
 
 /**
  * What one picture on another machine came to: `src` null when it could not be
@@ -666,10 +673,13 @@ const IMAGE_CALL_BYTES = 3_000_000;
 type CachedImage = { due: number; sig: string; src: string | null; bytes: number };
 const imageCache = new Map<string, CachedImage>();
 let imageCacheBytes = 0;
+/** The picture call running on each machine: one at most, so polls never pile up behind it. */
+const imageCalls = new Map<string, Promise<void>>();
 
-/** Clears the picture cache; for tests. */
+/** Clears the picture cache and forgets running calls; for tests. */
 export function resetRemoteImageCache(): void {
 	imageCache.clear();
+	imageCalls.clear();
 	imageCacheBytes = 0;
 }
 
@@ -743,9 +753,76 @@ const IMAGE_SCRIPT = [
 	'done'
 ].join('\n');
 
+const imageKey = (machine: Machine, path: string) => `${connectionKey(machine)}\0${path}`;
+
+/** Asks a machine for `stale` in one call and caches what comes back. Never rejects. */
+async function fetchImages(machine: Machine, stale: string[], max: number): Promise<void> {
+	const args = [
+		String(max),
+		...stale.flatMap((p) => [p, imageCache.get(imageKey(machine, p))?.sig || '-'])
+	];
+	let out: string | null = null;
+	try {
+		out = await runOn(
+			machine,
+			`bash -lc ${shellQuote(IMAGE_SCRIPT)} bordr ${args.map(shellQuote).join(' ')}`,
+			stale.length * (Math.ceil((max * 4) / 3) + 256) + 4096
+		);
+	} catch (e) {
+		// Logged, then treated as no answer. Whoever asked may have stopped
+		// waiting, so there is nobody left to throw to.
+		console.error(
+			`bordr: machine ${machine.label} — could not ask for pictures:`,
+			e instanceof Error ? e.message : String(e)
+		);
+	}
+	// From the answer, not the call: a machine that takes 20 s to fail would
+	// otherwise have used up a third of its wait already.
+	const checkDue = Date.now() + IMAGE_CHECK_MS;
+	const retryDue = Date.now() + IMAGE_RETRY_MS;
+	const lines = (out ?? '')
+		.split('\n')
+		.filter((line) => line.startsWith(`${MARK} `))
+		.map((line) => line.slice(MARK.length + 1));
+	// No answer at all (a dropped connection): keep what was known.
+	if (out !== null && lines.length === stale.length) {
+		stale.forEach((path, i) => {
+			const [kind, sig = '', ext = '', data = ''] = lines[i].trim().split(' ');
+			// No room this time. What is cached, if anything, stays as it was and
+			// so still due, and the next poll asks for this one again.
+			if (kind === '~') return;
+			const key = imageKey(machine, path);
+			const old = imageCache.get(key);
+			if (kind === '=' && old?.src) return remember(key, { ...old, due: checkDue });
+			// The real file's extension decides, as locally: a link named
+			// `x.png` to anything else is refused.
+			const media = kind === '+' ? imageType(ext) : undefined;
+			// The bytes that came must be the bytes that were sized: a file still
+			// being written, or a reply cut short, is not a picture yet.
+			const size = Number(sig.split(':')[0]);
+			// Whole groups of four only: a string short of its last `=` can still
+			// come to the right size, and no browser draws it.
+			const got =
+				data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data)
+					? (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
+					: -1;
+			const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
+			const bytes = src ? size : 0;
+			remember(key, { due: src ? checkDue : retryDue, sig: src ? sig : '-', src, bytes });
+		});
+	} else {
+		// No usable answer: wait out the retry time, or every poll would ask
+		// for every picture again and hold the transcript while it does.
+		for (const path of stale) {
+			const key = imageKey(machine, path);
+			remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), due: retryDue });
+		}
+	}
+}
+
 /**
  * Pictures an agent sent on another machine, as `data:` URLs by path; a path
- * missing from the map could not be shown.
+ * missing from the map could not be shown, or has not arrived yet.
  *
  * Read over the same connection as the transcript, in ONE ssh call for every
  * path that needs looking at: the page polls every few seconds and a pane can
@@ -754,6 +831,9 @@ const IMAGE_SCRIPT = [
  * time come back with it, so an unchanged file is not sent again, and one
  * written over under the same name (a screenshot tool's fixed name) is. A
  * fetched picture is trusted for 30 s, a failure for a minute.
+ *
+ * Waits only `IMAGE_WAIT_MS`, then answers with what is cached and leaves the
+ * call to finish for a later poll.
  */
 export async function remoteImages(
 	machine: Machine,
@@ -761,65 +841,32 @@ export async function remoteImages(
 	maxEach: number
 ): Promise<Map<string, { src: string; bytes: number }>> {
 	const now = Date.now();
-	const keyOf = (path: string) => `${connectionKey(machine)}\0${path}`;
+	const max = Math.floor(maxEach);
 	const stale = paths.filter((path) => {
-		const hit = imageCache.get(keyOf(path));
+		const hit = imageCache.get(imageKey(machine, path));
 		return !hit || now > hit.due;
 	});
-	const max = Math.floor(maxEach);
 	if (stale.length) {
-		const args = [String(max), ...stale.flatMap((p) => [p, imageCache.get(keyOf(p))?.sig || '-'])];
-		const out = await runOn(
-			machine,
-			`bash -lc ${shellQuote(IMAGE_SCRIPT)} bordr ${args.map(shellQuote).join(' ')}`,
-			stale.length * (Math.ceil((max * 4) / 3) + 256) + 4096
-		);
-		// From the answer, not the call: a machine that takes 20 s to fail would
-		// otherwise have used up a third of its wait already.
-		const checkDue = Date.now() + IMAGE_CHECK_MS;
-		const retryDue = Date.now() + IMAGE_RETRY_MS;
-		const lines = (out ?? '')
-			.split('\n')
-			.filter((line) => line.startsWith(`${MARK} `))
-			.map((line) => line.slice(MARK.length + 1));
-		// No answer at all (a dropped connection): keep what was known.
-		if (out !== null && lines.length === stale.length) {
-			stale.forEach((path, i) => {
-				const [kind, sig = '', ext = '', data = ''] = lines[i].trim().split(' ');
-				// No room this time. What is cached, if anything, stays as it was and
-				// so still due, and the next poll asks for this one again.
-				if (kind === '~') return;
-				const key = keyOf(path);
-				const old = imageCache.get(key);
-				if (kind === '=' && old?.src) return remember(key, { ...old, due: checkDue });
-				// The real file's extension decides, as locally: a link named
-				// `x.png` to anything else is refused.
-				const media = kind === '+' ? imageType(ext) : undefined;
-				// The bytes that came must be the bytes that were sized: a file still
-				// being written, or a reply cut short, is not a picture yet.
-				const size = Number(sig.split(':')[0]);
-				// Whole groups of four only: a string short of its last `=` can still
-				// come to the right size, and no browser draws it.
-				const got =
-					data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data)
-						? (data.length * 3) / 4 - (data.match(/=*$/)?.[0].length ?? 0)
-						: -1;
-				const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
-				const bytes = src ? size : 0;
-				remember(key, { due: src ? checkDue : retryDue, sig: src ? sig : '-', src, bytes });
+		const machineKey = connectionKey(machine);
+		let call = imageCalls.get(machineKey);
+		if (!call) {
+			const started = fetchImages(machine, stale, max).finally(() => {
+				// Only its own entry: a reset may have let another call start.
+				if (imageCalls.get(machineKey) === started) imageCalls.delete(machineKey);
 			});
-		} else {
-			// No usable answer: wait out the retry time, or every poll would ask
-			// for every picture again and hold the transcript while it does.
-			for (const path of stale) {
-				const key = keyOf(path);
-				remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), due: retryDue });
-			}
+			imageCalls.set(machineKey, started);
+			call = started;
 		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const waited = new Promise<void>((resolve) => {
+			timer = setTimeout(resolve, IMAGE_WAIT_MS);
+		});
+		await Promise.race([call, waited]);
+		clearTimeout(timer);
 	}
 	const found = new Map<string, { src: string; bytes: number }>();
 	for (const path of paths) {
-		const hit = imageCache.get(keyOf(path));
+		const hit = imageCache.get(imageKey(machine, path));
 		if (hit?.src && hit.bytes <= max) found.set(path, { src: hit.src, bytes: hit.bytes });
 	}
 	return found;
