@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { panesStore } from '#lib/panes.svelte.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { navigating, page } from '$app/state';
@@ -46,6 +46,7 @@
 	import { ansiToHtml } from '#lib/ansi.js';
 	import { termGrid } from '#lib/term-grid.js';
 	import { throttleTrailing } from '#lib/throttle.js';
+	import { oneAtATime } from '#lib/one-at-a-time.js';
 	import { createSessionDraftStore, type SessionDraftStore } from '#lib/session-draft.js';
 	import { rankCommands, slashCommandName, type SlashCommand } from '#lib/commands.js';
 	import { bubbleInk, DEFAULT_FILL, DEFAULT_USER } from '#lib/bubble-colour.js';
@@ -2021,10 +2022,6 @@
 		};
 	});
 
-	/** Refresh from the server; keep the view pinned to the bottom unless the
-	 *  reader has deliberately scrolled up. */
-	let refreshingSince = 0;
-	let refreshAgain = false;
 	/** A load stuck past this (a request hung on a dropped link) is overtaken, as before. */
 	const REFRESH_STUCK_MS = 10_000;
 	/**
@@ -2032,32 +2029,24 @@
 	 * overtook, so on a link slower than the gap between triggers every load
 	 * was dropped and the page sat on old data — an answered question included.
 	 */
-	async function refresh() {
-		if (refreshingSince && Date.now() - refreshingSince < REFRESH_STUCK_MS) {
-			refreshAgain = true;
-			return;
-		}
-		const since = (refreshingSince = Date.now());
-		try {
-			await refreshOnce();
-		} finally {
-			// An overtaken stuck load finishing late must not unlock the one after it.
-			if (refreshingSince === since) {
-				refreshingSince = 0;
-				if (refreshAgain) {
-					refreshAgain = false;
-					refreshGate.call();
-				}
-			}
-		}
-	}
+	const refreshPane = oneAtATime({
+		run: refreshOnce,
+		again: () => refreshGate.call(),
+		stuckMs: REFRESH_STUCK_MS
+	});
+	// Untracked: an effect calls this, and must not run again on every new detail.
+	const refresh = () => refreshPane(untrack(() => detail.paneId));
 
-	async function refreshOnce() {
+	/** Refresh from the server; keep the view pinned to the bottom unless the
+	 *  reader has deliberately scrolled up. */
+	async function refreshOnce(held: () => boolean) {
 		// Yield one paint before starting the expensive route load. A window
 		// resize or the first composer key queued in this frame gets to raise its
 		// quiet guard before a transcript rebuild has already become unstoppable.
 		await new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame()));
-		if (!live) return;
+		// A hidden tab pauses frames, so refreshes that overtook one another all
+		// resume at once when it comes back: only the newest goes on to load.
+		if (!live || !held()) return;
 		if (Date.now() < composerQuietUntil || Date.now() < resizeQuietUntil) {
 			refreshDeferred = true;
 			return;
