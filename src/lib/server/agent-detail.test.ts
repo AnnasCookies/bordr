@@ -184,6 +184,33 @@ it('keeps the default Codex window when three recent prompts already fit', async
 	expect(detail.hasMore).toBe(true);
 });
 
+it('never shows a Codex prompt that "Load earlier" would take away', async () => {
+	const prompt = (text: string) =>
+		JSON.stringify({
+			type: 'response_item',
+			payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
+		});
+	const event = (size: number) => JSON.stringify({ type: 'event_msg', pad: 'x'.repeat(size) });
+	// Three times the default window lands inside the 3.3 MB event, so the
+	// automatic wider read doubles past the 4 MiB the first manual step asks for.
+	await local(
+		'codex',
+		[
+			event(2_100_000),
+			prompt('first'),
+			event(1_600_000),
+			...Array.from({ length: 28 }, () => event(10)),
+			event(3_300_000),
+			prompt('second')
+		].join('\n') + '\n'
+	);
+	const prompts = async (mebibytes: number) =>
+		(await read('fixture', mebibytes * 1_048_576)).messages.map((m) => m.text);
+	const shown = await prompts(1);
+	expect(shown).toContain('second');
+	for (const step of [4, 16]) expect(await prompts(step)).toEqual(expect.arrayContaining(shown));
+});
+
 it('shows a quiet Codex welcome only while the idle screen contains no real output', async () => {
 	fixture.raw = { pane_id: 'fixture', agent: 'codex', agent_status: 'idle', cwd: '/pane' };
 	fixture.visible = [

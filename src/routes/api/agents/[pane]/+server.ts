@@ -123,7 +123,13 @@ async function conversationWindow(
 		const wider = await read(3 * DEFAULT_TAIL_BYTES).catch(() => null);
 		// The first read can already reach further back than asked (the tail
 		// reader grows until it has whole lines), so keep whichever holds more.
-		if (wider && wider.text.length > first.text.length)
+		// The wider one can grow too: past the first manual step (4 MiB), "Load
+		// earlier" would then show less than was already on screen.
+		if (
+			wider &&
+			wider.text.length > first.text.length &&
+			Buffer.byteLength(wider.text) <= 4 * DEFAULT_TAIL_BYTES
+		)
 			return { ...wider, messages: adapter.parse(wider.text) };
 	}
 	return { ...first, messages };
