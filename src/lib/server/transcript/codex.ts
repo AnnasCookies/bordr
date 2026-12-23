@@ -57,17 +57,29 @@ function isInjectedContext(text: string): boolean {
 	);
 }
 
+/** A call's first question, the only one a card offers, and what names its answer. */
+interface Question {
+	ask: NonNullable<Message['ask']>;
+	id: string | null;
+	/** How many questions the call asked. */
+	count: number;
+}
+
 /** `{"questions":[{"title":"Which colour?","options":["Red","Green","Blue"]}]}` */
-function askFrom(payload: Payload): Message['ask'] | null {
+function askFrom(payload: Payload): Question | null {
 	if (typeof payload.arguments !== 'string') return null;
 	try {
 		const args = JSON.parse(payload.arguments) as {
-			questions?: Array<{ title?: string; options?: unknown[] }>;
+			questions?: Array<{ id?: unknown; title?: unknown; options?: unknown[] }>;
 		};
 		const first = args.questions?.[0];
-		if (!first?.title) return null;
+		if (typeof first?.title !== 'string' || !first.title) return null;
 		const options = (first.options ?? []).filter((o): o is string => typeof o === 'string');
-		return { question: first.title, options };
+		return {
+			ask: { question: first.title, options },
+			id: typeof first.id === 'string' ? first.id : null,
+			count: args.questions?.length ?? 1
+		};
 	} catch {
 		return null;
 	}
@@ -114,21 +126,22 @@ function answeredCalls(text: string): string[] {
 }
 
 // The async tool can acknowledge a question before the user answers it.
-function hasAnswers(output: unknown): boolean {
+// Answers are keyed by question id, and only the first question is on the card:
+// without an id, a call asking several cannot say which one was answered.
+function hasAnswers(output: unknown, { id, count }: Question): boolean {
 	try {
 		const value = typeof output === 'string' ? JSON.parse(output) : output;
 		const answers = value?.answers;
-		return (
-			!!answers &&
-			typeof answers === 'object' &&
-			Object.values(answers).some(
-				(entry) =>
-					entry &&
-					typeof entry === 'object' &&
-					'answers' in entry &&
-					Array.isArray(entry.answers) &&
-					entry.answers.some((a) => typeof a === 'string' && a.trim())
-			)
+		if (!answers || typeof answers !== 'object') return false;
+		const entries: unknown[] =
+			id !== null ? [answers[id]] : count === 1 ? Object.values(answers) : [];
+		return entries.some(
+			(entry) =>
+				!!entry &&
+				typeof entry === 'object' &&
+				'answers' in entry &&
+				Array.isArray(entry.answers) &&
+				entry.answers.some((a) => typeof a === 'string' && a.trim())
 		);
 	} catch {
 		return false;
@@ -242,7 +255,7 @@ export const codexAdapter: Adapter = {
 		const messages: Message[] = [];
 		const pending = new Map<string, Extract<Block, { kind: 'tool' }>>();
 		/** Each question asked, by its call, so a later reply can retire it. */
-		const asked = new Map<string, Message>();
+		const asked = new Map<string, Question & { message: Message }>();
 		for (const line of jsonl.split('\n')) {
 			if (!line.trim()) continue;
 
@@ -289,7 +302,7 @@ export const codexAdapter: Adapter = {
 				if (role === 'user') {
 					for (const callId of answeredCalls(text)) {
 						const question = asked.get(callId);
-						if (question) delete question.ask;
+						if (question) delete question.message.ask;
 					}
 				}
 				if (!text.trim() || (role === 'user' && isInjectedContext(text))) continue;
@@ -305,8 +318,8 @@ export const codexAdapter: Adapter = {
 				const id = payload.call_id;
 				if (!id) continue;
 				const question = asked.get(id);
-				if (question && hasAnswers(payload.output)) {
-					delete question.ask;
+				if (question && hasAnswers(payload.output, question)) {
+					delete question.message.ask;
 				}
 				const tool = pending.get(id);
 				if (!tool) continue; // The call may be outside the tail we read.
@@ -329,7 +342,8 @@ export const codexAdapter: Adapter = {
 					: payload.action?.command
 						? 'shell'
 						: 'tool';
-			const ask = /request_user_input/.test(name) ? askFrom(payload) : null;
+			const question = /request_user_input/.test(name) ? askFrom(payload) : null;
+			const ask = question?.ask;
 			const input = toolInput(payload);
 			const summary = ask?.question ?? summarise(input);
 			const tool: Extract<Block, { kind: 'tool' }> = {
@@ -343,8 +357,8 @@ export const codexAdapter: Adapter = {
 			if (payload.call_id) pending.set(payload.call_id, tool);
 			const last = messages.at(-1);
 			if (ask || last?.role !== 'assistant' || !last.blocks || last.ask) {
-				const message = fromBlocks('assistant', [tool], ask ?? undefined, at);
-				if (ask && payload.call_id) asked.set(payload.call_id, message);
+				const message = fromBlocks('assistant', [tool], ask, at);
+				if (question && payload.call_id) asked.set(payload.call_id, { ...question, message });
 				messages.push(message);
 			} else {
 				last.blocks.push(tool);

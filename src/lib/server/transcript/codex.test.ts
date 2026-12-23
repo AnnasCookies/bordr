@@ -205,6 +205,37 @@ describe('codex adapter: request_user_input', () => {
 		expect(messages.filter((m) => m.role === 'user')).toEqual([]);
 	});
 
+	it('retires a card only for an answer to the question it shows', async () => {
+		const { pendingAsk } = await import('../picker');
+		const both = (ids: boolean) =>
+			call({
+				questions: [
+					{ ...(ids && { id: 'a' }), title: 'Which colour?', options: ['Red', 'Green'] },
+					{ ...(ids && { id: 'b' }), title: 'Which size?', options: ['Big', 'Small'] }
+				]
+			});
+		const result = (a: string[], b: string[]) =>
+			JSON.stringify({
+				type: 'response_item',
+				payload: {
+					type: 'function_call_output',
+					call_id: 'c1',
+					output: JSON.stringify({ answers: { a: { answers: a }, b: { answers: b } } })
+				}
+			});
+		const pending = (ids: boolean, output: string) =>
+			pendingAsk(codexAdapter.parse(both(ids) + '\n' + output))?.question;
+		expect(pending(true, result([], ['Big']))).toBe('Which colour?');
+		expect(pending(true, result(['Red'], []))).toBeUndefined();
+		// Without ids there is no telling which of the two was answered.
+		expect(pending(false, result([], ['Big']))).toBe('Which colour?');
+	});
+
+	it('offers no card for a title that is not text', () => {
+		const [m] = codexAdapter.parse(call({ questions: [{ title: 5, options: ['Red'] }] }));
+		expect(m.ask).toBeUndefined();
+	});
+
 	it('stays pending when the reply answers another call, or a later question of this one', async () => {
 		const { pendingAsk } = await import('../picker');
 		for (const other of [reply('c2', 0), reply('c1', 1)])
