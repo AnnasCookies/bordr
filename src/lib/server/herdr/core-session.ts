@@ -38,6 +38,17 @@ export function sessionForProcess(kind: string, pid: number): string {
 	const links = openLinks(pid);
 	const open = links.find((link) => isTranscript(link, roots));
 	if (open) return open;
+	if (roots.length && kind !== 'pi') {
+		// codex 0.179 keeps its transcript in an app-server it starts and makes
+		// its own /proc unreadable. Below a process, only a single transcript
+		// counts: several would be some other session's as likely as this one's.
+		const below = new Set(
+			descendants(pid)
+				.flatMap(openLinks)
+				.filter((link) => isTranscript(link, roots))
+		);
+		if (below.size === 1) return [...below][0];
+	}
 	if (byLinks) {
 		// copilot's `node` launcher runs the real CLI as a child, which holds the file.
 		for (const child of childPids(pid)) links.push(...openLinks(child));
@@ -63,6 +74,17 @@ function openLinks(pid: number): string[] {
 		}
 	}
 	return links;
+}
+
+/** Everything running below a process, `depth` levels down, nearest first. */
+export function descendants(pid: number, depth = 3, proc = '/proc'): number[] {
+	const found: number[] = [];
+	let level = [pid];
+	for (let d = 0; d < depth && level.length; d++) {
+		level = level.flatMap((parent) => childPids(parent, proc));
+		found.push(...level);
+	}
+	return found;
 }
 
 /** Direct children, from every thread's `children` list (Linux 3.5+). */
