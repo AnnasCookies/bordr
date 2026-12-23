@@ -8,6 +8,8 @@ import {
 	mkdtempSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
+	readlinkSync,
 	rmSync,
 	writeFileSync
 } from 'node:fs';
@@ -18,6 +20,7 @@ import {
 	claudeRecordPid,
 	claudeRemoteScript,
 	claudeSessionId,
+	OPEN_FILES_SCRIPT,
 	openTranscript,
 	remotePiSession,
 	agentInFront,
@@ -34,6 +37,7 @@ import {
 	agentBehind,
 	agyConversation,
 	agyLogConversation,
+	descendants,
 	piSessionByStart,
 	sessionForProcess,
 	sessionFromLinks
@@ -397,6 +401,58 @@ describe('sessionForProcess', () => {
 	);
 
 	it.skipIf(process.platform !== 'linux')(
+		"finds codex's transcript held below it, as codex 0.179's app-server holds it",
+		async () => {
+			const codexHome = join(dir, 'codex');
+			mkdirSync(join(codexHome, 'sessions'), { recursive: true });
+			const rollout = join(codexHome, 'sessions', 'rollout-x.jsonl');
+			const other = join(codexHome, 'sessions', 'rollout-y.jsonl');
+			const previous = process.env.CODEX_HOME;
+			process.env.CODEX_HOME = codexHome;
+			const one = spawn('sh', ['-c', 'sh -c \'sleep 10 3>>"$ROLL"; true\'; true'], {
+				env: { ...process.env, ROLL: rollout },
+				stdio: 'ignore'
+			});
+			// Both in the background: dash opens a foreground command's redirect in
+			// the shell itself, which would make the shell hold one of the files.
+			const two = spawn('sh', ['-c', 'sleep 10 3>>"$A" & sleep 10 3>>"$B" & wait'], {
+				env: { ...process.env, A: rollout, B: other },
+				stdio: 'ignore'
+			});
+			try {
+				let found = '';
+				for (let i = 0; i < 40 && !found; i++) {
+					found = sessionForProcess('codex', one.pid ?? 0);
+					if (!found) await new Promise((resolve) => setTimeout(resolve, 25));
+				}
+				expect(found).toBe(rollout);
+				// Two below one shell: either could be another session's. Each child
+				// opens its file only after it starts, so wait until both hold one.
+				const held = () =>
+					new Set(
+						descendants(two.pid ?? 0).flatMap((pid) => {
+							try {
+								return readdirSync(`/proc/${pid}/fd`).map((fd) =>
+									readlinkSync(`/proc/${pid}/fd/${fd}`)
+								);
+							} catch {
+								return [];
+							}
+						})
+					);
+				for (let i = 0; i < 200 && !(held().has(rollout) && held().has(other)); i++)
+					await new Promise((resolve) => setTimeout(resolve, 25));
+				expect([held().has(rollout), held().has(other)]).toEqual([true, true]);
+				expect(sessionForProcess('codex', two.pid ?? 0)).toBe('');
+			} finally {
+				process.env.CODEX_HOME = previous;
+				one.kill();
+				two.kill();
+			}
+		}
+	);
+
+	it.skipIf(process.platform !== 'linux')(
 		'finds nothing for a process with no session open',
 		async () => {
 			const child = spawn('sleep', ['10'], { stdio: 'ignore' });
@@ -537,6 +593,48 @@ describe('remote session text', () => {
 		expect(openTranscript('codex', '/dev/null')).toBe('');
 		expect(openTranscript('claude', listing)).toBe('');
 	});
+
+	it('takes a transcript held below the process only when it is the only one', () => {
+		const mine = '/home/u/.codex/sessions/2026/12/22/rollout-a.jsonl';
+		const other = '/home/u/.codex/sessions/2026/12/22/rollout-b.jsonl';
+		expect(openTranscript('codex', ['/home/u', '/dev/pts/1', '--', mine].join('\n'))).toBe(mine);
+		expect(openTranscript('codex', ['/home/u', mine, '--', other].join('\n'))).toBe(mine);
+		expect(openTranscript('codex', ['/home/u', '--', mine, other].join('\n'))).toBe('');
+		expect(openTranscript('codex', ['/home/u', '--', mine, mine].join('\n'))).toBe(mine);
+		// A sub-agent's file opening beside the one already found does not lose it.
+		expect(openTranscript('codex', ['/home/u', '--', mine, other].join('\n'), mine)).toBe(mine);
+		expect(openTranscript('codex', ['/home/u', '--', other].join('\n'), mine)).toBe(other);
+	});
+
+	it.skipIf(process.platform !== 'linux')(
+		'lists what runs below a process, as the remote session lookup reads it',
+		async () => {
+			const home = mkdtempSync(join(tmpdir(), 'bordr-open-files-'));
+			const sessions = join(home, '.codex', 'sessions');
+			mkdirSync(sessions, { recursive: true });
+			const rollout = join(sessions, 'rollout-x.jsonl');
+			// Two levels down, as codex's app-server sits below its TUI.
+			const shell = spawn('sh', ['-c', 'sh -c \'sleep 10 3>>"$ROLL"; true\'; true'], {
+				env: { ...process.env, ROLL: rollout },
+				stdio: 'ignore'
+			});
+			try {
+				let found = '';
+				for (let i = 0; i < 40 && !found; i++) {
+					const listing = spawnSync('sh', ['-c', OPEN_FILES_SCRIPT(shell.pid ?? 0)], {
+						env: { ...process.env, HOME: home },
+						encoding: 'utf8'
+					}).stdout;
+					found = openTranscript('codex', listing);
+					if (!found) await new Promise((resolve) => setTimeout(resolve, 25));
+				}
+				expect(found).toBe(rollout);
+			} finally {
+				shell.kill();
+				rmSync(home, { recursive: true, force: true });
+			}
+		}
+	);
 });
 
 describe('CoreClient over a socket', () => {
@@ -568,8 +666,18 @@ describe('CoreClient over a socket', () => {
 			address: 'mac/t2',
 			parent: 'mac/t1',
 			foreground: { pid: 4242, name: 'claude', argv: ['claude'] }
-		})
+		}),
+		// codex 0.179 with its app-server makes its own /proc root-owned, so core reports no foreground.
+		{
+			address: 'mac/t3',
+			pid: 777,
+			state: 'live',
+			status: { app: 'codex', state: 'blocked', kind: 'question' },
+			reported: true
+		}
 	];
+	/** What that machine's /proc shows below the codex terminal's shell. */
+	const MAC_CODEX = ['/home/u', '/dev/pts/4', '--', '/home/u/.codex/sessions/r.jsonl'].join('\n');
 	const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 	/** What `terminal.get` reports for a terminal asked about by name. */
 	const states: Record<string, string> = {
@@ -630,9 +738,12 @@ describe('CoreClient over a socket', () => {
 											? { address: msg.params.on ? 'mac/t9' : 't9' }
 											: msg.method === 'terminal.put'
 												? { path: '/remote/a.png', bytes: 1 }
-												: msg.method === 'hello'
-													? { generation: 1, version: '0.1.17', core: { name: 'box' } }
-													: undefined;
+												: msg.method === 'machine.exec' &&
+													  String(msg.params.argv).includes('/proc/777/fd')
+													? { code: 0, stdout: Buffer.from(MAC_CODEX).toString('base64') }
+													: msg.method === 'hello'
+														? { generation: 1, version: '0.1.17', core: { name: 'box' } }
+														: undefined;
 					if (msg.method === 'terminal.send') {
 						// Core types past a block only when told to.
 						const { terminal, force } = msg.params;
@@ -751,13 +862,23 @@ describe('CoreClient over a socket', () => {
 		expect(calls.filter((c) => c.method === 'terminal.send')).toHaveLength(1);
 	});
 
+	/** Seen 2026-12-23: a codex 0.179 on another machine, run with its app-server, showed only its screen. */
+	it('finds a remote codex session below a terminal whose foreground core cannot read', async () => {
+		const client = new CoreClient(path, undefined, 'scope', 'mac');
+		const { panes } = await client.request<{ panes: Record<string, unknown>[] }>('pane.list');
+		expect(panes.find((p) => p.pane_id === 't3')?.agent_session).toEqual({
+			value: '/home/u/.codex/sessions/r.jsonl'
+		});
+	});
+
 	it("serves another machine's terminals by their own ids, asking that machine's doc", async () => {
 		calls.length = 0;
 		const client = new CoreClient(path, undefined, 'scope', 'mac');
 		const { panes } = await client.request<{ panes: Record<string, unknown>[] }>('pane.list');
 		expect(panes.map((p) => [p.pane_id, p.agent])).toEqual([
 			['t1', ''],
-			['t2', 'claude']
+			['t2', 'claude'],
+			['t3', 'codex']
 		]);
 		expect(calls.find((c) => c.method === 'doc.get')?.params).toMatchObject({ on: 'mac' });
 		// The session is looked up on that machine, through core.

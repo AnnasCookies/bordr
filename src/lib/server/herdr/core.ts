@@ -268,14 +268,54 @@ export const claudeRemoteScript = (pid: number, last?: number) =>
 		'exit 1'
 	].join('\n');
 
-/** The transcript in a remote `echo $HOME; readlink /proc/<pid>/fd/*` listing. */
-export function openTranscript(kind: string, text: string): string {
-	const [home, ...links] = text.split('\n').map((line) => line.trim());
+/**
+ * What a remote agent's process holds open, for `openTranscript`: home, the
+ * process's own links, `--`, then the links of what runs below it, three
+ * levels down. codex 0.179 running with its app-server daemon (seen
+ * 2026-12-23) keeps the transcript in that daemon, below its own process,
+ * and makes its own /proc unreadable, so the file is only found below it.
+ * `pid` is an integer from core, never text.
+ */
+export const OPEN_FILES_SCRIPT = (pid: number) =>
+	[
+		'echo "$HOME"',
+		`for f in /proc/${pid}/fd/*; do readlink "$f"; done`,
+		'echo --',
+		`level=${pid}; for depth in 1 2 3; do next=$(for p in $level; do cat /proc/$p/task/*/children 2>/dev/null; done); for p in $next; do for f in /proc/$p/fd/*; do readlink "$f"; done; done; level=$next; done`
+	].join('; ');
+
+/**
+ * The transcript in an `OPEN_FILES_SCRIPT` listing. The process's own file
+ * wins; below it, only a single transcript counts, as several would be some
+ * other session's as likely as this one's. The one found before (`known`)
+ * still counts while it is among them: a sub-agent's file opening beside it
+ * must not lose the conversation.
+ */
+export function openTranscript(kind: string, text: string, known = ''): string {
+	const [home, ...rest] = text.split('\n').map((line) => line.trim());
 	const dir = { codex: '.codex/sessions/', omp: '.omp/agent/sessions/', pi: '.pi/agent/sessions/' }[
 		kind
 	];
 	if (!home?.startsWith('/') || !dir) return '';
-	return links.find((link) => isTranscript(link, [`${home}/${dir}`])) ?? '';
+	const ours = (link: string) => isTranscript(link, [`${home}/${dir}`]);
+	const cut = rest.indexOf('--');
+	const own = (cut === -1 ? rest : rest.slice(0, cut)).find(ours);
+	if (own) return own;
+	const below = new Set((cut === -1 ? [] : rest.slice(cut + 1)).filter(ours));
+	if (below.size === 1) return [...below][0];
+	return known && below.has(known) ? known : '';
+}
+
+/**
+ * The process to find a terminal's session from: its foreground program, or
+ * when core cannot read that (codex 0.179 with its app-server daemon makes
+ * its /proc root-owned, so core reports no foreground at all) the terminal's own program, searched below.
+ * Only for the harnesses found by the file they hold open: pi's is matched by
+ * start time, and the shell's start time would match the wrong one.
+ */
+function sessionPid(t: CoreTerminal, kind: string): number | undefined {
+	if (t.foreground?.pid) return t.foreground.pid;
+	return kind === 'codex' || kind === 'omp' ? (t.pid ?? undefined) : undefined;
 }
 
 /**
@@ -447,12 +487,18 @@ export class CoreClient extends HerdrClient {
 		await Promise.all(
 			terminals.map(async (t) => {
 				const kind = agentKind(t);
-				const pid = t.foreground?.pid;
+				const pid = sessionPid(t, kind);
 				if (!kind || !pid || !Number.isInteger(pid)) return;
 				const known = this.remoteSessions.get(pid);
 				// Claude's id can change under the same pid: `/clear`, or on Windows a
-				// new Claude in the same shell. The others keep theirs for life.
-				const wait = !known?.value ? 10_000 : kind === 'claude' ? 30_000 : Infinity;
+				// new Claude in the same shell. The others keep theirs for life, but
+				// a terminal's own program (no readable foreground) can outlive its
+				// agent and start another.
+				const wait = !known?.value
+					? 10_000
+					: kind === 'claude' || !t.foreground?.pid
+						? 30_000
+						: Infinity;
 				if (known && now - known.at < wait) return;
 				// Stamped first: a slow look-up must not start again on every refresh.
 				this.remoteSessions.set(pid, { value: known?.value ?? '', last: known?.last, at: now });
@@ -461,7 +507,7 @@ export class CoreClient extends HerdrClient {
 						? claudeRemoteScript(pid, known?.last)
 						: kind === 'pi'
 							? PI_REMOTE_SCRIPT(pid)
-							: `echo "$HOME"; for f in /proc/${pid}/fd/*; do readlink "$f"; done`;
+							: OPEN_FILES_SCRIPT(pid);
 				// Unreachable for now: keep what was known, and ask again after the wait.
 				let value = known?.value ?? '';
 				let last = known?.last;
@@ -477,7 +523,7 @@ export class CoreClient extends HerdrClient {
 							? claudeSessionId(text)
 							: kind === 'pi'
 								? remotePiSession(text)
-								: openTranscript(kind, text);
+								: openTranscript(kind, text, known?.value);
 					last = kind === 'claude' ? claudeRecordPid(text) : undefined;
 				} catch {
 					// see above
@@ -503,7 +549,7 @@ export class CoreClient extends HerdrClient {
 	private record(view: View, t: CoreTerminal): Record<string, unknown> {
 		const { space, tab } = this.where(view, t);
 		const kind = agentKind(t);
-		const pid = t.foreground?.pid;
+		const pid = sessionPid(t, kind);
 		const session =
 			kind && pid
 				? this.prefix
