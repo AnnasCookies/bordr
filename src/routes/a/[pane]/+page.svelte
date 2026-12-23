@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { panesStore } from '#lib/panes.svelte.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { navigating, page } from '$app/state';
@@ -46,6 +46,7 @@
 	import { ansiToHtml } from '#lib/ansi.js';
 	import { termGrid } from '#lib/term-grid.js';
 	import { throttleTrailing } from '#lib/throttle.js';
+	import { oneAtATime } from '#lib/one-at-a-time.js';
 	import { createSessionDraftStore, type SessionDraftStore } from '#lib/session-draft.js';
 	import { rankCommands, slashCommandName, type SlashCommand } from '#lib/commands.js';
 	import { bubbleInk, DEFAULT_FILL, DEFAULT_USER } from '#lib/bubble-colour.js';
@@ -90,7 +91,7 @@
 	import { showChrome, touchPoints } from '#lib/header-chrome.js';
 	import { screen as layout, watchWide } from '#lib/wide.svelte.js';
 	import { afterClose } from '#lib/after-close.js';
-	import { cardHeld, echoesAnswer, holdsAnswer } from './answer-echo';
+	import { answerHeld, cardHeld, echoesAnswer, heldKey, holdsAnswer } from './answer-echo';
 	import { glideInterrupted } from './glide-interrupt';
 	import {
 		keepPending,
@@ -103,6 +104,7 @@
 	import { uniqueKeys } from '#lib/row-keys.js';
 	import { queueVerdict } from '#lib/queue.js';
 	import { pickerShortcut, pickerIdentity } from '#lib/picker-shortcut.js';
+	import { clientTrace } from '#lib/trace.js';
 	import { parseModelLine } from '#lib/model-line.js';
 	import { shortModel } from '#lib/short-model.js';
 	import type { Block } from '#lib/server/transcript/types.js';
@@ -405,6 +407,11 @@
 	let sendingScope = $state('');
 
 	const pickerKey = $derived(pickerIdentity(detail.picker));
+	const pickerHoldKey = $derived(heldKey(detail.picker, detail.agent));
+	/** When the last refresh the page applied was started; see `answerHeld`. */
+	let freshAt = $state(0);
+	/** Off until the page's code runs: a tap on the server-drawn card did nothing. */
+	let hydrated = $state(false);
 
 	/**
 	 * Held for at most this long. If the picker is still on screen after it,
@@ -421,7 +428,7 @@
 			// Once the hold is up the key has done its job, whether or not the
 			// picker went away — dropping it stops this tick rather than leaving
 			// a half-second timer running for as long as the pane stays open.
-			if (now - answeredAt >= ANSWERED_HOLD_MS) answeredKey = '';
+			if (!answerHeld({ answeredAt, freshAt, now }, ANSWERED_HOLD_MS)) answeredKey = '';
 		}, 500);
 		return () => clearInterval(timer);
 	});
@@ -431,7 +438,7 @@
 			{
 				paneId: detail.paneId,
 				scope: detail.readScope ?? '',
-				pickerKey,
+				pickerKey: pickerHoldKey,
 				sendingScope,
 				sendingPaneId,
 				sendingKey,
@@ -439,11 +446,21 @@
 				answeredScope,
 				answeredKey,
 				answeredAt,
+				freshAt,
 				now
 			},
 			ANSWERED_HOLD_MS
 		)
 	);
+
+	$effect(() => {
+		const shown = Boolean(detail.picker && detail.picker.options.length > 0 && !askHidden);
+		clientTrace(
+			'card',
+			{ shown, held: Boolean(detail.picker) && askHidden, answered: answeredKey !== '' },
+			pickerKey
+		);
+	});
 
 	// The picker went away, which is the answer landing: forget it, so an
 	// identical question later is not matched against a stale key.
@@ -2005,14 +2022,31 @@
 		};
 	});
 
+	/** A load stuck past this (a request hung on a dropped link) is overtaken, as before. */
+	const REFRESH_STUCK_MS = 10_000;
+	/**
+	 * One at a time. SvelteKit throws away a load that a newer `invalidateAll`
+	 * overtook, so on a link slower than the gap between triggers every load
+	 * was dropped and the page sat on old data — an answered question included.
+	 */
+	const refreshPane = oneAtATime({
+		run: refreshOnce,
+		again: () => refreshGate.call(),
+		stuckMs: REFRESH_STUCK_MS
+	});
+	// Untracked: an effect calls this, and must not run again on every new detail.
+	const refresh = () => refreshPane(untrack(() => detail.paneId));
+
 	/** Refresh from the server; keep the view pinned to the bottom unless the
 	 *  reader has deliberately scrolled up. */
-	async function refresh() {
+	async function refreshOnce(held: () => boolean) {
 		// Yield one paint before starting the expensive route load. A window
 		// resize or the first composer key queued in this frame gets to raise its
 		// quiet guard before a transcript rebuild has already become unstoppable.
 		await new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame()));
-		if (!live) return;
+		// A hidden tab pauses frames, so refreshes that overtook one another all
+		// resume at once when it comes back: only the newest goes on to load.
+		if (!live || !held()) return;
 		if (Date.now() < composerQuietUntil || Date.now() < resizeQuietUntil) {
 			refreshDeferred = true;
 			return;
@@ -2030,7 +2064,16 @@
 		// couple of hundred pixels up was inside the old 160px slack and got
 		// dragged back down by the next poll.
 		const pinned = following;
+		const refreshStarted = performance.now();
+		const startedAt = Date.now();
 		await invalidateAll();
+		// Offline, the load hands back the old detail: that is not a fresh read.
+		if (!data.offline) freshAt = Math.max(freshAt, startedAt);
+		clientTrace(
+			'refresh',
+			{ ms: Math.round(performance.now() - refreshStarted), status: detail.status },
+			pickerKey
+		);
 		// A 304 preserves the detail object's identity, so effects do not retry a lost mark.
 		if (live) markRead();
 		if (pinned && !glideActive) requestAnimationFrame(scrollBottom);
@@ -2043,6 +2086,7 @@
 		const flushDraft = () => draftStore?.flush();
 		addEventListener('pagehide', flushDraft);
 		live = true;
+		hydrated = true;
 		void claimShared();
 		scrollBottom();
 		store.start();
@@ -2420,7 +2464,7 @@
 			// Gone at the tap. On a slow link the reply is seconds away and a card
 			// that sits there untouched reads as a dead button. Every way the send
 			// can fail clears this in `finally`, which puts the card back.
-			sendingKey = dialog;
+			sendingKey = heldKey(picker, detail.agent);
 			sendingPaneId = paneId;
 			sendingScope = scope;
 			const echoText = text ?? chose?.label ?? String(index);
@@ -2439,6 +2483,8 @@
 			requestAnimationFrame(scrollBottom);
 		}
 
+		const tapped = performance.now();
+		clientTrace('tap', { index, submit, text: text !== undefined }, dialog);
 		try {
 			const r = await track(() =>
 				fetch(`/api/agents/${encodeURIComponent(paneId)}/answer`, {
@@ -2454,6 +2500,15 @@
 				chose?: string;
 				message?: string;
 			} | null;
+			clientTrace(
+				'reply',
+				{
+					ms: Math.round(performance.now() - tapped),
+					status: r.status,
+					outcome: body?.outcome
+				},
+				dialog
+			);
 			if (detail.paneId !== paneId) {
 				if (echo !== null) {
 					if (r.ok) acknowledgePending(paneId, echo, { state: 'queued', deliveredAt: Date.now() });
@@ -2491,7 +2546,7 @@
 				// next read catches up — unless it was a checkbox, whose card must
 				// stay up with its Submit button while the rest are ticked.
 				if (holdsAnswer(picker, body?.outcome)) {
-					answeredKey = dialog;
+					answeredKey = heldKey(picker, detail.agent);
 					answeredPaneId = paneId;
 					answeredScope = scope;
 					answeredAt = Date.now();
@@ -4598,14 +4653,15 @@
 							!sending &&
 							!detail.picker.multi
 								? 'opacity-40'
-								: ''} {sending ? 'animate-pulse' : ''} {detail.picker.multi
+								: ''} {hydrated ? '' : 'opacity-40'} {sending ? 'animate-pulse' : ''} {detail.picker
+								.multi
 								? ticked
 									? 'border border-working bg-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'
 								: option.selected || sending
 									? 'bg-ink text-card'
 									: 'border border-black/[.08] bg-card dark:border-white/[.08]'}"
-							disabled={busy && !detail.picker.multi}
+							disabled={!hydrated || (busy && !detail.picker.multi)}
 							aria-pressed={option.writeIn ? writeIn?.index === option.index : undefined}
 							onclick={() => (option.writeIn ? startWriteIn(option) : answer(option.index))}
 						>
@@ -4637,7 +4693,7 @@
 				{#if detail.picker.multi}
 					<button
 						class="zm-answers mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg bg-ink py-3 text-[14px] font-medium text-card disabled:opacity-50"
-						disabled={busy}
+						disabled={!hydrated || busy}
 						onclick={() => answer(-1, undefined, true)}
 					>
 						{#if busy}<Spinner size={14} label="Sending your selection" />{/if}

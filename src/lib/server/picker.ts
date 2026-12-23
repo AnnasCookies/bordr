@@ -36,6 +36,12 @@ export interface Picker {
 	 * screen, when the answer route opens it and uses keys. Default 'keys'.
 	 */
 	answer?: 'keys' | 'text';
+	/**
+	 * The transcript's wording of a codex question open on screen, set by the
+	 * detail route once it has checked they are one question. The screen can
+	 * hold less: a question or an answer that wraps is parsed as one row of it.
+	 */
+	openedFrom?: { question: string; answers: string[] };
 	/** A slider: the stops sit side by side and ←/→ move between them (Claude Code's /effort). */
 	axis?: 'horizontal';
 }
@@ -93,6 +99,38 @@ export async function findPendingAsk(
 	if (pending || !asyncQuestionKey(visible)) return pending;
 	const further = await readFurther();
 	return further ? pendingAsk(further) : null;
+}
+
+/** A unique wrapped prefix is a rendering difference, never a match between two answers. */
+export function rowFor(picker: Picker, label: string) {
+	const exact = picker.options.filter((option) => option.label === label);
+	if (exact.length === 1) return exact[0];
+	if (exact.length > 1) return undefined;
+	const prefixes = picker.options.filter(
+		(option) => option.label.length >= 12 && label.startsWith(option.label)
+	);
+	return prefixes.length === 1 ? prefixes[0] : undefined;
+}
+
+/** Every character but whitespace, in order: a wrapped question reads as the one it came from. */
+const squash = (text: string) => text.replace(/\s+/g, '');
+
+/** Whether an opened codex dialog is the question the transcript asked, all of it on screen. */
+export function sameOpenedQuestion(original: Picker, opened: Picker, screen: string): boolean {
+	if (!original.question || !opened.question || original.multi !== opened.multi) return false;
+	// A question too long for one row wraps, and the parsed picker keeps one
+	// row of it (the one with the "?"). So the whole question must be on the
+	// opened screen, and the row read as the question must be part of it.
+	const asked = squash(original.question);
+	if (!squash(screen).includes(asked) || !asked.includes(squash(opened.question))) return false;
+	const matched = original.options.map((option) => rowFor(opened, option.label));
+	if (matched.some((row) => row === undefined)) return false;
+	const ids = new Set(matched.map((row) => row!.index));
+	if (ids.size !== original.options.length) return false;
+	// Codex adds its own free-text row when opening; unrelated extra options are not equivalent.
+	return opened.options
+		.filter((option) => !ids.has(option.index))
+		.every((option) => option.writeIn || /^Other \(write an answer\)$/i.test(option.label));
 }
 
 /** codex's collapsed question summary: `? 1 question · 45s`. */
