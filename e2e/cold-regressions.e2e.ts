@@ -1979,6 +1979,58 @@ test('an unconfirmed send leaves the scrollback open on another pane alone', asy
 	await expect(live).toBeVisible();
 });
 
+for (const [name, target, path] of [
+	['a result', 'a[href="/a/b"]', '/a/b'],
+	['the conversation search link', 'a[href^="/search?q="]', '/search']
+]) {
+	test(`${name} in the drawer find box replaces history, so Home stays one step`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await fixture(page);
+		await page.goto('/');
+		await move(page, '/settings');
+		const drawer = page.getByRole('button', { name: /Session list|Workspaces/, exact: true });
+		await drawer.first().click();
+		await page.getByRole('searchbox', { name: 'Find in the session list' }).fill('Fixture b');
+		const depth = await page.evaluate(() => history.length);
+
+		await page.locator(`ul:has(a[href^="/search?q="]) ${target}`).click();
+		await expect.poll(() => new URL(page.url()).pathname).toBe(path);
+		expect(await page.evaluate(() => history.length)).toBe(depth);
+
+		await drawer.first().click();
+		await page.getByRole('link', { name: 'Home — all agents' }).click();
+		await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+	});
+}
+
+test('the home find box keeps a pending share, and leaves an IME Enter alone', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await fixture(page);
+	const share = '?shared=one.png&text=hello';
+	await page.goto(`/${share}`);
+	const box = page.getByRole('searchbox', { name: 'Find a space, agent or terminal' });
+	await box.fill('Fixture b');
+	const results = page.locator('ul:has(a[href^="/search?q="])');
+	await expect(results.locator('a[href^="/a/b"]')).toHaveAttribute('href', `/a/b${share}`);
+	await expect(results.locator('a[href^="/search"]')).toHaveAttribute(
+		'href',
+		'/search?q=Fixture%20b'
+	);
+
+	await box.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+	await expect(box).toHaveValue('Fixture b');
+	expect(new URL(page.url()).pathname).toBe('/');
+
+	// The pane takes the share and then drops it from the URL, so the request is
+	// the proof it arrived: sampling the query in between is a race.
+	const claimed = page.waitForRequest('**/api/uploads/one.png');
+	await box.press('Enter');
+	await claimed;
+	await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe('/a/b');
+});
+
 test('Core keeps New tab reachable on a narrow phone, and says when it could not open one', async ({
 	page
 }) => {
@@ -1999,4 +2051,22 @@ test('Core keeps New tab reachable on a narrow phone, and says when it could not
 	await expect(page.getByText(/Couldn’t open a new tab/)).toBeVisible();
 	await add.click();
 	await expect(page).toHaveURL(/\/a\/b$/);
+});
+
+test('the machines divider follows the pointer with the find box above it', async ({ page }) => {
+	await fixture(page);
+	await openPane(page);
+	const handle = page.getByRole('button', { name: /Resize the machines section/ });
+	const centre = async () => {
+		const box = (await handle.boundingBox())!;
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	};
+	const start = await centre();
+	await page.mouse.move(start.x, start.y);
+	await page.mouse.down();
+	for (const y of [start.y + 60, start.y + 50]) {
+		await page.mouse.move(start.x, y);
+		await expect.poll(async () => Math.abs((await centre()).y - y)).toBeLessThan(5);
+	}
+	await page.mouse.up();
 });

@@ -534,6 +534,18 @@ test('a send that gets no answer is shown as unconfirmed, not as a raw fetch err
 	await expect(notices.filter({ hasText: 'Failed to fetch' })).toHaveCount(0);
 });
 
+test('the find box jumps to a pane by name', async ({ page }) => {
+	if (!(await firstPane(page))) test.skip(true, 'no agents running');
+
+	const box = page.getByRole('searchbox', { name: 'Find a space, agent or terminal' });
+	// Every agent pane answers to the word, whatever it happens to be called.
+	await box.fill('agent');
+	const results = page.locator('ul:has(a[href^="/search?q="])');
+	await expect(results.locator('a[href^="/a/"]').first()).toBeVisible();
+	await box.press('Enter');
+	await expect(page).toHaveURL(/\/a\//);
+});
+
 test('route refresh waits for a pause in typing', async ({ page }) => {
 	const href = await firstPane(page);
 	if (!href) test.skip(true, 'no agents running');
