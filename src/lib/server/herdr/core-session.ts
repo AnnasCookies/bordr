@@ -15,6 +15,8 @@ import { join } from 'node:path';
  * finds the transcript from the agent's own process. Linux, this host only.
  *
  * - Claude Code writes `<config>/sessions/<pid>.json` with its `sessionId`.
+ *   `claude attach <id>` only views a background session and writes none; the
+ *   record is that session's own, under another pid.
  * - codex and omp keep their transcript open for appending, and their
  *   adapters take an absolute path, so the open `.jsonl` is the answer.
  * - pi opens it only to write, so it is found by folder and start time.
@@ -29,7 +31,7 @@ export function sessionForProcess(kind: string, pid: number): string {
 			const record = JSON.parse(readFileSync(join(configDir, 'sessions', `${pid}.json`), 'utf8'));
 			return typeof record?.sessionId === 'string' ? record.sessionId : '';
 		} catch {
-			return '';
+			return attachedSession(readArgv(pid, '/proc'), join(configDir, 'sessions'));
 		}
 	}
 	const roots = transcriptRoots(kind);
@@ -55,6 +57,34 @@ export function sessionForProcess(kind: string, pid: number): string {
 		return sessionFromLinks(kind, links, sessionHomes(kind), agyLogConversation);
 	}
 	return kind === 'pi' ? piSessionByStart(pid, roots[0]) : '';
+}
+
+/**
+ * The background session `claude attach <id>` is showing, from that session's
+ * own record: `jobId` is the id attach takes.
+ *
+ * shortcut: `claude attach <name>` also works and is not matched, as part of a
+ * name can fit several sessions; match names if anyone attaches that way.
+ */
+export function attachedSession(argv: string[], dir: string): string {
+	const at = argv.indexOf('attach');
+	const id = at > 0 ? argv[at + 1] : '';
+	if (!id) return '';
+	try {
+		for (const name of readdirSync(dir)) {
+			if (!/^\d+\.json$/.test(name)) continue;
+			try {
+				const record = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+				if (record?.kind !== 'bg' || typeof record.sessionId !== 'string') continue;
+				if (record.jobId === id || record.sessionId === id) return record.sessionId;
+			} catch {
+				// half written, or gone since the listing
+			}
+		}
+	} catch {
+		// no records folder
+	}
+	return '';
 }
 
 /** What a process holds open; [] when it is gone or not ours to read. */

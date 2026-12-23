@@ -35,6 +35,7 @@ import {
 import { HerdrRequestError } from './client';
 import {
 	agentBehind,
+	attachedSession,
 	agyConversation,
 	agyLogConversation,
 	descendants,
@@ -346,6 +347,24 @@ describe('sessionForProcess', () => {
 		process.env.CLAUDE_CONFIG_DIR = dir;
 		expect(sessionForProcess('claude', 4242)).toBe('abc-123');
 		expect(sessionForProcess('claude', 4243)).toBe('');
+	});
+
+	it('finds the background session that `claude attach` is showing', () => {
+		const records = join(dir, 'attached');
+		mkdirSync(records);
+		const write = (pid: number, record: object) =>
+			writeFileSync(join(records, `${pid}.json`), JSON.stringify(record));
+		write(50, { kind: 'interactive', jobId: '589dbc1f', sessionId: 'not-this-one' });
+		write(51, { kind: 'bg', jobId: 'aaaaaaaa', sessionId: 'nor-this' });
+		// The job id is what counts, whatever the session id is.
+		write(52, { kind: 'bg', jobId: '589dbc1f', sessionId: 'new-session' });
+		writeFileSync(join(records, '49.json'), '{"kind":');
+		const find = (...argv: string[]) => attachedSession(argv, records);
+		expect(find('/opt/claude', 'attach', '589dbc1f')).toBe('new-session');
+		expect(find('/opt/claude', 'attach', '589d')).toBe('');
+		expect(find('/opt/claude', 'attach')).toBe('');
+		expect(find('/opt/claude', '589dbc1f')).toBe('');
+		expect(attachedSession(['claude', 'attach', '589dbc1f'], join(dir, 'none'))).toBe('');
 	});
 
 	it.skipIf(process.platform !== 'linux')(
