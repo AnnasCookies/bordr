@@ -154,6 +154,13 @@ describe('remote sent files', () => {
 			expect(remoteImagePath(no), no).toBe(false);
 	});
 
+	it('refuses a path too long to go on a command line with the others', async () => {
+		const { remoteImagePath } = await import('./sent-files');
+		const ofLength = (length: number) => `/${'a'.repeat(length - 5)}.png`;
+		expect(remoteImagePath(ofLength(1024))).toBe(true);
+		expect(remoteImagePath(ofLength(1025))).toBe(false);
+	});
+
 	it('adds each picture after its tool row, from one fetch and never from this disk', async () => {
 		const { withRemoteSentFiles } = await import('./sent-files');
 		const local = png();

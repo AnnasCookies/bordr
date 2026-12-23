@@ -152,6 +152,13 @@ export function withSentFiles(adapter: Adapter): Adapter {
 }
 
 /**
+ * The longest path asked for on another machine. Every path goes on one command
+ * line, and one over the system's limit fails the read of the whole
+ * conversation, not just of its picture.
+ */
+const MAX_REMOTE_PATH = 1024;
+
+/**
  * Whether a path a remote transcript names may be asked for at all.
  *
  * The same narrowing `fileSrc` applies, on the name alone, since the file is
@@ -160,6 +167,7 @@ export function withSentFiles(adapter: Adapter): Adapter {
  * far side checks the real file again after following links.
  */
 export function remoteImagePath(path: string): boolean {
+	if (path.length > MAX_REMOTE_PATH) return false;
 	// `//host/share` is a network path to Git Bash, as the backslash form is.
 	if (!/^(?:\/(?!\/)|[A-Za-z]:[\\/])/.test(path) || /[\0\n\r]/.test(path)) return false;
 	const segments = path.split(/[\\/]/);
