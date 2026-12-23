@@ -8,6 +8,8 @@ import {
 	mkdtempSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
+	readlinkSync,
 	rmSync,
 	writeFileSync
 } from 'node:fs';
@@ -422,10 +424,23 @@ describe('sessionForProcess', () => {
 					if (!found) await new Promise((resolve) => setTimeout(resolve, 25));
 				}
 				expect(found).toBe(rollout);
-				// Two below one shell: either could be another session's.
-				for (let i = 0; i < 40 && descendants(two.pid ?? 0).length < 2; i++)
+				// Two below one shell: either could be another session's. Each child
+				// opens its file only after it starts, so wait until both hold one.
+				const held = () =>
+					new Set(
+						descendants(two.pid ?? 0).flatMap((pid) => {
+							try {
+								return readdirSync(`/proc/${pid}/fd`).map((fd) =>
+									readlinkSync(`/proc/${pid}/fd/${fd}`)
+								);
+							} catch {
+								return [];
+							}
+						})
+					);
+				for (let i = 0; i < 200 && !(held().has(rollout) && held().has(other)); i++)
 					await new Promise((resolve) => setTimeout(resolve, 25));
-				await new Promise((resolve) => setTimeout(resolve, 100));
+				expect([held().has(rollout), held().has(other)]).toEqual([true, true]);
 				expect(sessionForProcess('codex', two.pid ?? 0)).toBe('');
 			} finally {
 				process.env.CODEX_HOME = previous;
