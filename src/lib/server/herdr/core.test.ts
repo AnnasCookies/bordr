@@ -413,7 +413,9 @@ describe('sessionForProcess', () => {
 				env: { ...process.env, ROLL: rollout },
 				stdio: 'ignore'
 			});
-			const two = spawn('sh', ['-c', 'sleep 10 3>>"$A" & sleep 10 3>>"$B"; true'], {
+			// Both in the background: dash opens a foreground command's redirect in
+			// the shell itself, which would make the shell hold one of the files.
+			const two = spawn('sh', ['-c', 'sleep 10 3>>"$A" & sleep 10 3>>"$B" & wait'], {
 				env: { ...process.env, A: rollout, B: other },
 				stdio: 'ignore'
 			});
