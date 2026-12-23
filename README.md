@@ -203,8 +203,12 @@ running, bordr stays on the TUI and says so in its log; set
 `HERDR_BACKEND=core` to choose core. (On Linux, `hc server status` starts an
 empty core, which should not take bordr off a working session.)
 Core has no panes or workspaces of its own: bordr
-shows herdr-app's spaces and tabs from core, and leaves out what only
-herdr-app can do: rename, focus, split, swap, zoom, new tabs and worktrees.
+shows herdr-app's spaces and tabs from core. Use **+** to open a shell in a
+new tab. The new shell is listed under "Other" until herdr-app places it in its
+space, so on a machine with no herdr-app window it stays there; pressing **+**
+on it again still uses the space it was started for. A pane under Other that
+was started for no space gets a new one. Rename, focus, split, swap, zoom and
+worktrees still need herdr-app.
 Agents bordr starts get a terminal of their own, listed under "Other" until
 herdr-app places them. Machines core links (`hc machine add`) show up as
 bordr machines, reached through core rather than bordr's own ssh forward,
@@ -465,8 +469,10 @@ traversal- and symlink-proofed to its configured roots and refuses dotfiles at
 the resolver, so `.env` cannot be listed or fetched; the keypad endpoint
 accepts only inert navigation keys. Upload ingress accepts any file type within
 the size limit; same-origin download egress permits only verified raster images.
-Attachments are host-local/shared-storage paths: a remote pane must already
-share those paths. Bordr does not transfer files to a remote machine.
+Attachments for a pane on this host are stored in bordr's data directory (15 MB
+each). For a pane on another machine they are copied there through herdr-core
+(at most 8 MB each), into a folder core removes with the terminal. A machine
+that is not running herdr-core cannot be sent files, even if it shares storage.
 If you ever expose bordr beyond your tailnet, add real authentication first.
 
 ## Development

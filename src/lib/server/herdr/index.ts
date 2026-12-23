@@ -631,12 +631,25 @@ async function refuseOpenDialog(address: string, expectedScope?: string): Promis
 }
 
 /**
- * A send herdr took but did not confirm in time. Core holds a send while the
- * terminal has a half-typed line, so it often lands later. Only the send of
- * the text itself becomes this: a timeout before it (the dialog check, the
- * agent lookup, the `!` keystroke) means nothing went out.
+ * A send that may have gone, or has gone in part, so it must not be handed
+ * back to be sent again. Either herdr did not confirm the text in time (core
+ * holds a send while the terminal has a half-typed line, so it often lands
+ * later), or a `!` command is typed and its Enter did not go. A timeout before
+ * that (the dialog check, the agent lookup, the `!` keystroke) means nothing
+ * went out.
  */
-export class SendNotConfirmedError extends Error {}
+export class SendNotConfirmedError extends Error {
+	/** Set where "it may still arrive" would be untrue: the sender is told this instead. */
+	userMessage?: string;
+}
+
+function enterNotSent(cause: unknown): SendNotConfirmedError {
+	const reason = cause instanceof Error ? cause.message : String(cause);
+	const message = `The command is typed in that terminal but Enter was not sent: ${reason}. Check the terminal and press Enter there instead of sending again.`;
+	const notSent = new SendNotConfirmedError(message, { cause });
+	notSent.userMessage = message;
+	return notSent;
+}
 
 async function sendingText(call: Promise<unknown>): Promise<void> {
 	try {
@@ -686,7 +699,29 @@ export async function promptAgent(
 		// Core holds a paste for ~3 s after anyone types, and the `!` was typing.
 		// Typed keystrokes are not held, so the command goes the same way.
 		if (herdr instanceof CoreClient) {
-			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text: `${text}\r` }));
+			// Not `${text}\r`: Claude Code reads a long burst as a paste, and a
+			// `\r` inside a paste is a newline, so the command sat there unsent
+			// and the next message was typed underneath it. Enter goes on its own.
+			await sendingText(herdr.request('pane.send_text', { pane_id: paneId, text }));
+			// The command is in the input from here on. Handed back and sent
+			// again, it would be typed twice and Enter would run both, joined.
+			try {
+				await new Promise((r) => setTimeout(r, 300));
+				// A dialog that opened in that pause would take the Enter as its
+				// answer. Stricter than `dialogOnScreen`, and an unreadable screen
+				// stops it too: this Enter is a raw key that skips core's own
+				// blocked check, so a menu with no readable highlight, under which
+				// core reports idle, would take it. `parsePicker` needs a footer or
+				// a highlight, so a numbered list in a reply does not count.
+				const visible = await readVisible(address, expectedScope);
+				if (parsePicker(visible)) throw new Error('a dialog is open on screen');
+				if (await herdr.blocksEnter(paneId)) throw new Error('the terminal is blocked');
+				// Typed, not `pane.send_keys`: core holds a key press for seconds
+				// after typed text. A `\r` on its own, after a pause, is Enter.
+				await herdr.request('pane.send_text', { pane_id: paneId, text: '\r' });
+			} catch (e) {
+				throw enterNotSent(e);
+			}
 			return;
 		}
 	}
@@ -710,6 +745,41 @@ export async function promptAgent(
 		}
 		throw e;
 	}
+}
+
+/** herdr-core's cap on one `terminal.put`. */
+export const MAX_REMOTE_FILE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Copy a file to the machine a pane runs on, and say where it landed there.
+ * Null for a pane on this host, which reads bordr's own disk.
+ *
+ * An upload used to be spooled here and its path handed to the agent
+ * whatever machine that agent was on, so a session on another machine was
+ * told to read a file that only existed on this one.
+ */
+export async function putFile(
+	address: string,
+	name: string,
+	bytes: Buffer,
+	expectedScope?: string
+): Promise<string | null> {
+	const { machineId, paneId } = parsePane(address);
+	if (!machineId) return null;
+	const herdr = await clientFor(machineId, expectedScope);
+	if (!(herdr instanceof CoreClient)) {
+		throw new HerdrRequestError(
+			'unsupported',
+			'files can only be sent to a machine running herdr-core'
+		);
+	}
+	const put = await herdr.request<{ path?: unknown }>(
+		'pane.put_file',
+		{ pane_id: paneId, name, data: bytes.toString('base64') },
+		// Megabytes over a relayed link, not a keystroke.
+		60_000
+	);
+	return typeof put.path === 'string' && put.path ? put.path : null;
 }
 
 /**
