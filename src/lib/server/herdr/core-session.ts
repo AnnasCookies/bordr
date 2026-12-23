@@ -39,7 +39,7 @@ export function sessionForProcess(kind: string, pid: number): string {
 	const open = links.find((link) => isTranscript(link, roots));
 	if (open) return open;
 	if (roots.length && kind !== 'pi') {
-		// codex 0.179 keeps its transcript in an app-server it starts and makes
+		// codex 0.179 with its app-server daemon keeps the transcript there and makes
 		// its own /proc unreadable. Below a process, only a single transcript
 		// counts: several would be some other session's as likely as this one's.
 		const below = new Set(

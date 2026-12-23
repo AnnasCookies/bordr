@@ -601,6 +601,9 @@ describe('remote session text', () => {
 		expect(openTranscript('codex', ['/home/u', mine, '--', other].join('\n'))).toBe(mine);
 		expect(openTranscript('codex', ['/home/u', '--', mine, other].join('\n'))).toBe('');
 		expect(openTranscript('codex', ['/home/u', '--', mine, mine].join('\n'))).toBe(mine);
+		// A sub-agent's file opening beside the one already found does not lose it.
+		expect(openTranscript('codex', ['/home/u', '--', mine, other].join('\n'), mine)).toBe(mine);
+		expect(openTranscript('codex', ['/home/u', '--', other].join('\n'), mine)).toBe(other);
 	});
 
 	it.skipIf(process.platform !== 'linux')(
@@ -664,7 +667,7 @@ describe('CoreClient over a socket', () => {
 			parent: 'mac/t1',
 			foreground: { pid: 4242, name: 'claude', argv: ['claude'] }
 		}),
-		// codex 0.179 makes its own /proc root-owned, so core reports no foreground.
+		// codex 0.179 with its app-server makes its own /proc root-owned, so core reports no foreground.
 		{
 			address: 'mac/t3',
 			pid: 777,
@@ -859,7 +862,7 @@ describe('CoreClient over a socket', () => {
 		expect(calls.filter((c) => c.method === 'terminal.send')).toHaveLength(1);
 	});
 
-	/** Seen 2026-12-23: every interactive codex 0.179 on another machine showed only its screen. */
+	/** Seen 2026-12-23: a codex 0.179 on another machine, run with its app-server, showed only its screen. */
 	it('finds a remote codex session below a terminal whose foreground core cannot read', async () => {
 		const client = new CoreClient(path, undefined, 'scope', 'mac');
 		const { panes } = await client.request<{ panes: Record<string, unknown>[] }>('pane.list');

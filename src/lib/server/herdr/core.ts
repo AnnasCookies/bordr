@@ -271,7 +271,8 @@ export const claudeRemoteScript = (pid: number, last?: number) =>
 /**
  * What a remote agent's process holds open, for `openTranscript`: home, the
  * process's own links, `--`, then the links of what runs below it, three
- * levels down. codex 0.179 keeps its transcript in an app-server it starts
+ * levels down. codex 0.179 running with its app-server daemon (seen
+ * 2026-12-23) keeps the transcript in that daemon, below its own process,
  * and makes its own /proc unreadable, so the file is only found below it.
  * `pid` is an integer from core, never text.
  */
@@ -286,9 +287,11 @@ export const OPEN_FILES_SCRIPT = (pid: number) =>
 /**
  * The transcript in an `OPEN_FILES_SCRIPT` listing. The process's own file
  * wins; below it, only a single transcript counts, as several would be some
- * other session's as likely as this one's.
+ * other session's as likely as this one's. The one found before (`known`)
+ * still counts while it is among them: a sub-agent's file opening beside it
+ * must not lose the conversation.
  */
-export function openTranscript(kind: string, text: string): string {
+export function openTranscript(kind: string, text: string, known = ''): string {
 	const [home, ...rest] = text.split('\n').map((line) => line.trim());
 	const dir = { codex: '.codex/sessions/', omp: '.omp/agent/sessions/', pi: '.pi/agent/sessions/' }[
 		kind
@@ -299,13 +302,14 @@ export function openTranscript(kind: string, text: string): string {
 	const own = (cut === -1 ? rest : rest.slice(0, cut)).find(ours);
 	if (own) return own;
 	const below = new Set((cut === -1 ? [] : rest.slice(cut + 1)).filter(ours));
-	return below.size === 1 ? [...below][0] : '';
+	if (below.size === 1) return [...below][0];
+	return known && below.has(known) ? known : '';
 }
 
 /**
  * The process to find a terminal's session from: its foreground program, or
- * when core cannot read that (codex 0.179 makes its /proc root-owned, so core
- * reports no foreground at all) the terminal's own program, searched below.
+ * when core cannot read that (codex 0.179 with its app-server daemon makes
+ * its /proc root-owned, so core reports no foreground at all) the terminal's own program, searched below.
  * Only for the harnesses found by the file they hold open: pi's is matched by
  * start time, and the shell's start time would match the wrong one.
  */
@@ -519,7 +523,7 @@ export class CoreClient extends HerdrClient {
 							? claudeSessionId(text)
 							: kind === 'pi'
 								? remotePiSession(text)
-								: openTranscript(kind, text);
+								: openTranscript(kind, text, known?.value);
 					last = kind === 'claude' ? claudeRecordPid(text) : undefined;
 				} catch {
 					// see above
