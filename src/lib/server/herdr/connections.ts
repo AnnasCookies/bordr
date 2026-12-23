@@ -716,16 +716,19 @@ const IMAGE_SCRIPT = [
 	// An image name only, so a link `x.png` to any other file never leaves its machine.
 	`case "$N.$E" in .*) echo "${MARK} -"; continue;; *.*.png|*.*.jpg|*.*.jpeg|*.*.gif|*.*.webp|*.*.svg) ;; *) echo "${MARK} -"; continue;; esac`,
 	`[ -f "$R" ] || { echo "${MARK} -"; continue; }`,
-	'S=$(stat -c %s:%Y -- "$R")',
-	`[ "\${S%%:*}" -le "$MAX" ] || { echo "${MARK} -"; continue; }`,
 	// Read the file that was checked: opened once, and where /proc can say
 	// what was opened, that must still be the checked path, not a link swapped in.
 	`exec 3<"$R" || { echo "${MARK} -"; continue; }`,
 	'T=$(realpath -e /proc/self/fd/3 2>/dev/null) || T=$R',
 	`[ "$T" = "$R" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
+	// Sized once open, so the size is of what will be sent.
+	'S=$(stat -L -c %s:%Y /proc/self/fd/3 2>/dev/null) || S=$(stat -c %s:%Y -- "$R")',
+	`[ "\${S%%:*}" -le "$MAX" ] || { exec 3<&-; echo "${MARK} -"; continue; }`,
 	`if [ "$S" = "$K" ]; then echo "${MARK} = $S"`,
 	`elif [ "\${S%%:*}" -gt "$LEFT" ]; then echo "${MARK} ~"`,
-	`else LEFT=$((LEFT - \${S%%:*})); echo "${MARK} + $S \${N##*.} $(base64 -w0 <&3)"; fi`,
+	// One byte more than was sized: enough for the size check here to notice a
+	// file still being written, without sending all it has grown to.
+	`else LEFT=$((LEFT - \${S%%:*})); echo "${MARK} + $S \${N##*.} $(head -c $((\${S%%:*} + 1)) <&3 | base64 -w0)"; fi`,
 	'exec 3<&-',
 	'done'
 ].join('\n');

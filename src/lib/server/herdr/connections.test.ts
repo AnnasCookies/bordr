@@ -442,5 +442,31 @@ describe('remoteImages', () => {
 			for (const { path, bytes } of files)
 				expect(found.get(path)?.src === dataUrl(bytes), path).toBe(true);
 		});
+
+		it('sends no more than it sized when a file is still being written', async () => {
+			const { remoteImages } = await import('./connections');
+			const path = join(base, 'growing.png');
+			writeFileSync(path, Buffer.alloc(1000, 1));
+			// The file grows as soon as its size has been taken.
+			profile(`stat() { command stat "$@"; head -c 500000 /dev/zero >> '${path}'; }`);
+			const pending = remoteImages(MACHINE, [path], 2_000_000);
+			expect(runForReal().length).toBeLessThan(2000);
+			expect((await pending).size).toBe(0);
+		});
+
+		it('takes the fingerprint from the file it sends, not from one moved into its place', async () => {
+			const { remoteImages } = await import('./connections');
+			const path = join(base, 'swapped.png');
+			const old = Buffer.alloc(1000, 1);
+			writeFileSync(path, old);
+			writeFileSync(join(base, 'next'), Buffer.alloc(2000, 2));
+			// The new file lands between the open and the look at what was opened.
+			profile(
+				`realpath() { case "$*" in */proc/*) mv '${base}/next' '${path}';; esac; command realpath "$@"; }`
+			);
+			const pending = remoteImages(MACHINE, [path], 2_000_000);
+			expect(runForReal()).toContain('@@bordr + 1000:');
+			expect((await pending).get(path)?.src).toBe(dataUrl(old));
+		});
 	});
 });
