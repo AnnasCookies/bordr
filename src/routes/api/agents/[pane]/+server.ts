@@ -17,18 +17,23 @@ import { agentCwd } from '#lib/server/transcript/cwd.js';
 import { parsePane } from '#lib/server/herdr/address.js';
 import { branchesFor } from '#lib/server/herdr/branches.js';
 import { pullFor } from '#lib/server/herdr/pulls.js';
-import { ensureConnection, remoteTranscriptTail } from '#lib/server/herdr/connections.js';
+import {
+	ensureConnection,
+	remoteQuestionLines,
+	remoteTranscriptTail
+} from '#lib/server/herdr/connections.js';
 import { backfillBlocks } from '#lib/server/transcript/types.js';
 import {
 	DEFAULT_TAIL_BYTES,
 	MAX_TAIL_BYTES,
+	readQuestionLines,
 	readTranscriptHead,
 	readTranscriptTail
 } from '#lib/server/transcript/tail.js';
 import { listSubagents } from '#lib/server/transcript/subagents.js';
 import { parseQueue, type QueuedPrompt } from '#lib/server/transcript/queue.js';
 import { latestModel, parseModel } from '#lib/server/transcript/model.js';
-import { menuFooter, parsePicker, pendingAsk, suggestionFrom } from '#lib/server/picker.js';
+import { findPendingAsk, menuFooter, parsePicker, suggestionFrom } from '#lib/server/picker.js';
 import { piSessionEnded } from '#lib/server/transcript/pi.js';
 import { resolveLocalTranscript } from '#lib/server/transcript/resolve.js';
 import { extractStatusLines } from '#lib/server/status.js';
@@ -190,6 +195,8 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 	let queue: QueuedPrompt[] = [];
 	/** The model the harness recorded; '' when its transcript never said. */
 	let model = '';
+	/** codex only: the transcript's question lines from further back than the window. */
+	let furtherQuestions: (() => Promise<string | null>) | null = null;
 
 	if (!adapter) {
 		degraded = 'no-adapter';
@@ -209,6 +216,8 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			const remote = connection
 				? await remoteTranscriptTail(connection.machine, summary.agent, sessionId, windowBytes)
 				: null;
+			if (connection && summary.agent === 'codex')
+				furtherQuestions = () => remoteQuestionLines(connection.machine, summary.agent, sessionId);
 			if (remote === null) {
 				degraded = 'no-session';
 				reason = `The transcript for this pane lives on ${connection?.machine.label ?? machineId}; bordr could not read it over ssh. Its screen is shown instead.`;
@@ -249,6 +258,7 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 				degraded = 'no-session';
 				reason = `herdr reported a session for this pane but its transcript file was not found. Run \`herdr integration install ${summary.agent}\` and restart the agent; showing the terminal instead.`;
 			} else {
+				if (summary.agent === 'codex') furtherQuestions = () => readQuestionLines(path);
 				try {
 					const tail = await readTranscriptTail(path, windowBytes);
 					// The sub-agents live beside this file, so its path is what finds
@@ -352,7 +362,14 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 			? undefined // unreachable machine: no branch is honest, a stale one is not
 			: (await branchesFor(gitMachine, [cwd])).get(cwd);
 
-	const transcriptPicker = summary.agent === 'omp' ? null : pendingAsk(messages);
+	const transcriptPicker =
+		summary.agent === 'omp' || !adapter
+			? null
+			: await findPendingAsk(messages, visible, async () => {
+					// Unreadable is the same as nothing found: the screen still shows the question.
+					const lines = furtherQuestions ? await furtherQuestions().catch(() => null) : null;
+					return lines === null ? null : adapter.parse(lines);
+				});
 	const effectivePicker = picker ?? transcriptPicker;
 	const builtAt = performance.now();
 	const reportedStatus =

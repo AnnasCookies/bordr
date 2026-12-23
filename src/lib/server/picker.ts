@@ -72,6 +72,29 @@ export function pendingAsk(
 	return null;
 }
 
+type AskMessages = Parameters<typeof pendingAsk>[0];
+
+/**
+ * The question a transcript is still waiting on, looking further back than
+ * its window only while codex's screen says one is parked.
+ *
+ * codex 0.155 parks a question and carries on working, so the question can
+ * sit far behind the window read for the conversation: on 2026-12-23, 3.4 MB
+ * of tool output followed one, against a 1 MB window, and the phone offered
+ * no card. The collapsed summary on screen proves a question waits; the
+ * transcript only supplies its wording, so nothing further is read without it.
+ */
+export async function findPendingAsk(
+	window: AskMessages,
+	visible: string,
+	readFurther: () => Promise<AskMessages | null>
+): Promise<Picker | null> {
+	const pending = pendingAsk(window);
+	if (pending || !asyncQuestionKey(visible)) return pending;
+	const further = await readFurther();
+	return further ? pendingAsk(further) : null;
+}
+
 /** codex's collapsed question summary: `? 1 question · 45s`. */
 const ASYNC_SUMMARY = /^\s*\?\s+\d+\s+questions?\b/;
 /**
