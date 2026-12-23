@@ -373,6 +373,30 @@ describe('remoteImages', () => {
 		expect(ssh.spawned).toHaveLength(2);
 	});
 
+	it('waits a minute from a failed refresh, still showing the picture', async () => {
+		vi.useFakeTimers();
+		const { remoteImages } = await import('./connections');
+		const first = remoteImages(MACHINE, ['/s/i.png'], 1000);
+		answer(['+ 3:1 png AAAA']);
+		await first;
+		vi.advanceTimersByTime(31_000);
+		const refresh = remoteImages(MACHINE, ['/s/i.png'], 1000);
+		// The wait runs from the failure, not from when the slow call was made.
+		vi.advanceTimersByTime(15_000);
+		answer([], 255);
+		await refresh;
+		for (const passed of [31_000, 28_000]) {
+			vi.advanceTimersByTime(passed);
+			const shown = await remoteImages(MACHINE, ['/s/i.png'], 1000);
+			expect(shown.get('/s/i.png')?.src).toBe('data:image/png;base64,AAAA');
+			expect(ssh.spawned).toHaveLength(2);
+		}
+		// 61 s after the failure.
+		vi.advanceTimersByTime(2_000);
+		void remoteImages(MACHINE, ['/s/i.png'], 1000);
+		expect(ssh.spawned).toHaveLength(3);
+	});
+
 	it('refuses a picture whose bytes do not match its stated size', async () => {
 		const { remoteImages } = await import('./connections');
 		const cut = remoteImages(MACHINE, ['/s/e.png'], 1000);

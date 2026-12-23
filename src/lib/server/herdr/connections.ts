@@ -659,8 +659,11 @@ const IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
  */
 const IMAGE_CALL_BYTES = 3_000_000;
 
-/** What one picture on another machine came to: `src` null when it could not be shown. */
-type CachedImage = { at: number; sig: string; src: string | null; bytes: number };
+/**
+ * What one picture on another machine came to: `src` null when it could not be
+ * shown, `due` when it is next looked at.
+ */
+type CachedImage = { due: number; sig: string; src: string | null; bytes: number };
 const imageCache = new Map<string, CachedImage>();
 let imageCacheBytes = 0;
 
@@ -761,7 +764,7 @@ export async function remoteImages(
 	const keyOf = (path: string) => `${connectionKey(machine)}\0${path}`;
 	const stale = paths.filter((path) => {
 		const hit = imageCache.get(keyOf(path));
-		return !hit || now - hit.at > (hit.src ? IMAGE_CHECK_MS : IMAGE_RETRY_MS);
+		return !hit || now > hit.due;
 	});
 	const max = Math.floor(maxEach);
 	if (stale.length) {
@@ -771,6 +774,10 @@ export async function remoteImages(
 			`bash -lc ${shellQuote(IMAGE_SCRIPT)} bordr ${args.map(shellQuote).join(' ')}`,
 			stale.length * (Math.ceil((max * 4) / 3) + 256) + 4096
 		);
+		// From the answer, not the call: a machine that takes 20 s to fail would
+		// otherwise have used up a third of its wait already.
+		const checkDue = Date.now() + IMAGE_CHECK_MS;
+		const retryDue = Date.now() + IMAGE_RETRY_MS;
 		const lines = (out ?? '')
 			.split('\n')
 			.filter((line) => line.startsWith(`${MARK} `))
@@ -784,7 +791,7 @@ export async function remoteImages(
 				if (kind === '~') return;
 				const key = keyOf(path);
 				const old = imageCache.get(key);
-				if (kind === '=' && old?.src) return remember(key, { ...old, at: now });
+				if (kind === '=' && old?.src) return remember(key, { ...old, due: checkDue });
 				// The real file's extension decides, as locally: a link named
 				// `x.png` to anything else is refused.
 				const media = kind === '+' ? imageType(ext) : undefined;
@@ -796,14 +803,14 @@ export async function remoteImages(
 					: -1;
 				const src = media && got === size && size <= max ? `data:${media};base64,${data}` : null;
 				const bytes = src ? size : 0;
-				remember(key, { at: now, sig: src ? sig : '-', src, bytes });
+				remember(key, { due: src ? checkDue : retryDue, sig: src ? sig : '-', src, bytes });
 			});
 		} else {
 			// No usable answer: wait out the retry time, or every poll would ask
 			// for every picture again and hold the transcript while it does.
 			for (const path of stale) {
 				const key = keyOf(path);
-				remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), at: now });
+				remember(key, { sig: '-', src: null, bytes: 0, ...imageCache.get(key), due: retryDue });
 			}
 		}
 	}
