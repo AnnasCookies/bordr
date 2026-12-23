@@ -6,7 +6,6 @@ import {
 	echoesAnswer,
 	heldKey,
 	holdsAnswer,
-	sameHeldCard,
 	STALE_HOLD_MS
 } from './answer-echo';
 
@@ -127,13 +126,31 @@ describe('heldKey', () => {
 		context: ['whatever codex drew above it'],
 		options: options([...labels, extra])
 	});
-	const same = (a: Parameters<typeof heldKey>[0], b: Parameters<typeof heldKey>[0]) =>
-		sameHeldCard(heldKey(a, 'codex'), heldKey(b, 'codex'));
+	const held = {
+		paneId: 'a',
+		scope: '',
+		sendingScope: '',
+		sendingPaneId: 'a',
+		sendingKey: '',
+		answeredScope: '',
+		answeredPaneId: 'a',
+		answeredKey: '',
+		answeredAt: 1000,
+		freshAt: 2000,
+		now: 3000
+	};
+	type Card = Parameters<typeof heldKey>[0];
+	/** Whether answering one card hides the other, while it sends and once it is accepted. */
+	const same = (answered: Card, next: Card, agent = 'codex') => {
+		const [key, pickerKey] = [heldKey(answered, agent), heldKey(next, agent)];
+		const sending = cardHeld({ ...held, pickerKey, sendingKey: key }, 8000);
+		expect(cardHeld({ ...held, pickerKey, answeredKey: key }, 8000)).toBe(sending);
+		return sending;
+	};
 
 	it.each(['claude', 'codex'])('tells two %s approvals apart by their command', (agent) => {
-		const [first, second] = [heldKey(approval('rm a'), agent), heldKey(approval('rm b'), agent)];
-		expect(sameHeldCard(first, second)).toBe(false);
-		expect(sameHeldCard(first, first)).toBe(true);
+		expect(same(approval('rm a'), approval('rm b'), agent)).toBe(false);
+		expect(same(approval('rm a'), approval('rm a'), agent)).toBe(true);
 	});
 
 	it('knows a codex question from the transcript and from the screen as one', () => {
@@ -153,7 +170,16 @@ describe('heldKey', () => {
 		expect(same(fruit, opened('Which fruit do you like?', ['Apple', 'Cherry']))).toBe(false);
 		expect(same(fruit, opened('', ['Apple', 'Banana']))).toBe(false);
 		expect(heldKey(null, 'codex')).toBe('');
-		expect(sameHeldCard('', '')).toBe(false);
+	});
+
+	/** Both are whole questions: one ending in the other's words does not make them one. */
+	it('shows a question that only contains the wording of the one answered', () => {
+		const [first, next] = ['Proceed?', 'Production is next. Proceed?'];
+		for (const form of [asked, opened]) {
+			expect(same(form(first, ['Yes', 'No']), form(next, ['Yes', 'No']))).toBe(false);
+			expect(same(asked(first, ['Yes', 'No']), form(next, ['Yes', 'No']))).toBe(false);
+			expect(same(asked(next, ['Yes', 'No']), form(first, ['Yes', 'No']))).toBe(false);
+		}
 	});
 
 	it("keeps a question's own Other choice", () => {
@@ -187,27 +213,11 @@ describe('heldKey', () => {
 		// The premise: one row of the two is all the parsed question has.
 		expect(rows).toContain(parsed?.question);
 
-		const key = heldKey(asked(rows.join(' '), labels), 'codex');
-		const state = {
-			paneId: 'a',
-			scope: '',
-			sendingScope: '',
-			sendingPaneId: 'a',
-			sendingKey: '',
-			answeredScope: '',
-			answeredPaneId: 'a',
-			answeredKey: '',
-			answeredAt: 1000,
-			freshAt: 2000,
-			now: 3000
-		};
-		for (const form of [parsed, opened(rows[1], labels)]) {
-			const pickerKey = heldKey(form, 'codex');
-			expect(cardHeld({ ...state, pickerKey, sendingKey: key }, 8000)).toBe(true);
-			expect(cardHeld({ ...state, pickerKey, answeredKey: key }, 8000)).toBe(true);
-		}
-		const pickerKey = heldKey(opened('Which build do you want?', labels), 'codex');
-		expect(cardHeld({ ...state, pickerKey, sendingKey: key }, 8000)).toBe(false);
-		expect(cardHeld({ ...state, pickerKey, answeredKey: key }, 8000)).toBe(false);
+		// What the detail route adds once it has checked the whole question is on screen.
+		const openedFrom = { question: rows.join(' '), answers: labels };
+		const question = asked(rows.join(' '), labels);
+		for (const form of [parsed!, opened(rows[1], labels)])
+			expect(same(question, { ...form, openedFrom })).toBe(true);
+		expect(same(question, opened('Which build do you want?', labels))).toBe(false);
 	});
 });

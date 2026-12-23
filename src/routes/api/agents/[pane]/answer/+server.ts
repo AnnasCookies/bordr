@@ -14,6 +14,8 @@ import {
 	findPendingAsk,
 	keysForOption,
 	parsePicker,
+	rowFor,
+	sameOpenedQuestion,
 	type Picker
 } from '#lib/server/picker.js';
 import { adapterFor } from '#lib/server/transcript/index.js';
@@ -101,37 +103,6 @@ async function openAsyncQuestion(
 		if (opened) return { picker: opened, screen };
 	}
 	throw error(409, "codex's question opened but could not be read — answer it in terminal view");
-}
-
-/** A unique wrapped prefix is a rendering difference, never a match between two answers. */
-function rowFor(picker: Picker, label: string) {
-	const exact = picker.options.filter((option) => option.label === label);
-	if (exact.length === 1) return exact[0];
-	if (exact.length > 1) return undefined;
-	const prefixes = picker.options.filter(
-		(option) => option.label.length >= 12 && label.startsWith(option.label)
-	);
-	return prefixes.length === 1 ? prefixes[0] : undefined;
-}
-
-/** Every character but whitespace, in order: a wrapped question reads as the one it came from. */
-const squash = (text: string) => text.replace(/\s+/g, '');
-
-function sameOpenedQuestion(original: Picker, opened: Picker, screen: string): boolean {
-	if (!original.question || !opened.question || original.multi !== opened.multi) return false;
-	// A question too long for one row wraps, and the parsed picker keeps one
-	// row of it (the one with the "?"). So the whole question must be on the
-	// opened screen, and the row read as the question must be part of it.
-	const asked = squash(original.question);
-	if (!squash(screen).includes(asked) || !asked.includes(squash(opened.question))) return false;
-	const matched = original.options.map((option) => rowFor(opened, option.label));
-	if (matched.some((row) => row === undefined)) return false;
-	const ids = new Set(matched.map((row) => row!.index));
-	if (ids.size !== original.options.length) return false;
-	// Codex adds its own free-text row when opening; unrelated extra options are not equivalent.
-	return opened.options
-		.filter((option) => !ids.has(option.index))
-		.every((option) => option.writeIn || /^Other \(write an answer\)$/i.test(option.label));
 }
 
 function isBlocked(cause: unknown): boolean {

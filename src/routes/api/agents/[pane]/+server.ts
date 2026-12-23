@@ -33,7 +33,13 @@ import {
 import { listSubagents } from '#lib/server/transcript/subagents.js';
 import { parseQueue, type QueuedPrompt } from '#lib/server/transcript/queue.js';
 import { latestModel, parseModel } from '#lib/server/transcript/model.js';
-import { findPendingAsk, menuFooter, parsePicker, suggestionFrom } from '#lib/server/picker.js';
+import {
+	findPendingAsk,
+	menuFooter,
+	parsePicker,
+	sameOpenedQuestion,
+	suggestionFrom
+} from '#lib/server/picker.js';
 import { piSessionEnded } from '#lib/server/transcript/pi.js';
 import { resolveLocalTranscript } from '#lib/server/transcript/resolve.js';
 import { extractStatusLines } from '#lib/server/status.js';
@@ -370,6 +376,11 @@ export const GET: RequestHandler = async ({ params, url, request }) => {
 					const lines = furtherQuestions ? await furtherQuestions().catch(() => null) : null;
 					return lines === null ? null : adapter.parse(lines);
 				});
+	if (picker && transcriptPicker?.question && sameOpenedQuestion(transcriptPicker, picker, visible))
+		picker.openedFrom = {
+			question: transcriptPicker.question,
+			answers: transcriptPicker.options.map((o) => o.label)
+		};
 	const effectivePicker = picker ?? transcriptPicker;
 	const builtAt = performance.now();
 	const reportedStatus =

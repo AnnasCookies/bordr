@@ -1,4 +1,6 @@
 import { pickerIdentity } from '#lib/picker-shortcut.js';
+import type { Picker } from '#lib/server/picker.js';
+
 /**
  * What tapping one option of an on-screen picker should leave on the page.
  *
@@ -74,70 +76,55 @@ export function cardHeld(
 	if (
 		state.sendingScope === state.scope &&
 		state.sendingPaneId === state.paneId &&
-		sameHeldCard(state.sendingKey, state.pickerKey)
+		state.sendingKey !== '' &&
+		state.sendingKey === state.pickerKey
 	)
 		return true;
 	return (
 		state.answeredScope === state.scope &&
 		state.answeredPaneId === state.paneId &&
-		sameHeldCard(state.answeredKey, state.pickerKey) &&
+		state.answeredKey !== '' &&
+		state.answeredKey === state.pickerKey &&
 		answerHeld(state, holdMs)
 	);
 }
 
-type HeldPicker = Parameters<typeof pickerIdentity>[0];
+type HeldPicker = (Parameters<typeof pickerIdentity>[0] & Pick<Picker, 'openedFrom'>) | null;
 
 /** The free-text row codex adds below a question's own answers once it is open. */
 const CODEX_OTHER = /^Other(?: \(write an answer\))?$/i;
 
 /**
- * The answers of a codex question, or null for any other codex dialog.
+ * A codex question and its own answers, or null for any other codex dialog.
  *
  * The transcript form holds the question's own choices, so one called "Other"
  * is a choice. Only the opened form has the extra row, always last.
  */
-function codexAnswers(picker: NonNullable<HeldPicker>): string[] | null {
-	const labels = picker.options.map((o) => o.label);
-	if (picker.answer === 'text') return labels;
+function codexQuestion(picker: NonNullable<HeldPicker>): Picker['openedFrom'] | null {
+	if (picker.openedFrom) return picker.openedFrom;
+	const question = picker.question ?? '';
+	const answers = picker.options.map((o) => o.label);
+	if (picker.answer === 'text') return { question, answers };
 	const last = picker.options.at(-1);
-	return last && (last.writeIn || CODEX_OTHER.test(last.label)) ? labels.slice(0, -1) : null;
+	return last && (last.writeIn || CODEX_OTHER.test(last.label))
+		? { question, answers: answers.slice(0, -1) }
+		: null;
 }
 
 /**
- * The key a held card is matched by; compare two with `sameHeldCard`.
+ * The key a held card is matched by.
  *
  * Only a codex question is shown from two sources, the transcript and then
- * the screen once the answer opens it, so only that gets the loose key.
+ * the screen once the answer opens it, so only that is keyed by its wording.
  * Everywhere else the full identity stands, codex's approvals included: two
  * permission prompts can differ only in `context` (the command), and the
  * second must not be hidden as the first.
  */
 export function heldKey(picker: HeldPicker, agent: string): string {
-	const answers = picker && agent === 'codex' ? codexAnswers(picker) : null;
-	if (!picker || !answers) return pickerIdentity(picker);
+	const asked = picker && agent === 'codex' ? codexQuestion(picker) : null;
+	if (!asked) return pickerIdentity(picker);
 	// An object, where `pickerIdentity` writes an array: the two never collide.
-	return JSON.stringify({ asked: (picker.question ?? '').replace(/\s+/g, ''), answers });
-}
-
-function looseKey(key: string): { asked: string; answers: string[] } | null {
-	return key.startsWith('{') ? JSON.parse(key) : null;
-}
-
-/**
- * Whether two held keys are one card.
- *
- * The screen parser keeps a single row of a question that wraps, so a loose
- * key also matches when one wording contains the other and the answers are
- * the same. Full identities match only when identical.
- */
-export function sameHeldCard(a: string, b: string): boolean {
-	if (a === b) return a !== '';
-	const [one, other] = [looseKey(a), looseKey(b)];
-	if (!one?.asked || !other?.asked) return false;
-	return (
-		JSON.stringify(one.answers) === JSON.stringify(other.answers) &&
-		(one.asked.includes(other.asked) || other.asked.includes(one.asked))
-	);
+	return JSON.stringify({ asked: asked.question.replace(/\s+/g, ''), answers: asked.answers });
 }
 
 /**
