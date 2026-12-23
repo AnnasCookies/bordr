@@ -387,14 +387,33 @@ export class CoreClient extends HerdrClient {
 		kind: string,
 		cwd: string,
 		args: string[] = [],
-		shell = loginShell()
+		shell?: string
 	): Promise<string> {
 		// codex otherwise hands its turns to a shared app-server daemon: its
 		// commands run outside this terminal (hc's manual) and the daemon, not
 		// the terminal's process, holds the rollout bordr reads.
 		const flags = kind === 'codex' && !args.includes('--no-daemon') ? ['--no-daemon'] : [];
-		const argv = viaLoginShell([kind, ...flags, ...args], shell);
-		return this.runInSpace(await this.spaceFor(cwd), cwd, argv);
+		const space = await this.spaceFor(cwd);
+		if (this.machine) {
+			// The other core picks its own shell. Only fixed harness names and
+			// flags go to its prompt, which may be PowerShell or a Unix shell.
+			if (!KINDS.has(kind) || args.length) {
+				throw new HerdrRequestError('unsupported', 'Unsupported remote harness or arguments');
+			}
+			const pane = await this.runInSpace(space, cwd);
+			await sendOnceSettled(() =>
+				this.call('terminal.send', {
+					terminal: this.prefix + pane,
+					text: [kind, ...flags].join(' ')
+				})
+			);
+			return pane;
+		}
+		return this.runInSpace(
+			space,
+			cwd,
+			viaLoginShell([kind, ...flags, ...args], shell ?? loginShell())
+		);
 	}
 
 	// Without herdr.tab the app gives the terminal a new tab. With no argv

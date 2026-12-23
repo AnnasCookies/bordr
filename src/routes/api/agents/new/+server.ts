@@ -4,6 +4,7 @@ import { resolve, sep } from 'node:path';
 import { error, json } from '@sveltejs/kit';
 import {
 	getClient,
+	clientFor,
 	HerdrRequestError,
 	sendText,
 	rawAgent,
@@ -13,11 +14,14 @@ import {
 	waitForActiveAgent
 } from '#lib/server/herdr/index.js';
 import { CoreClient } from '#lib/server/herdr/core.js';
+import { formatPane } from '#lib/server/herdr/address.js';
+import { listMachines, refreshCoreMachines } from '#lib/server/herdr/machines.js';
 import { encodeOmpStartupPrompt } from '#lib/server/omp-startup-prompt.js';
 import { waitForWorkspacePane } from '#lib/server/herdr/workspace-pane.js';
 import { herdrAgentName, uniqueHerdrAgentName } from '#lib/server/herdr/agent-name.js';
 import { piAdapter } from '#lib/server/transcript/pi.js';
 import { readTranscriptTail } from '#lib/server/transcript/tail.js';
+import { remoteFolder } from './remote-folder.js';
 import type { RequestHandler } from './$types';
 
 const KINDS = new Set([
@@ -61,24 +65,73 @@ function confinedCwd(cwd: string | undefined): string | null {
 	return real;
 }
 
+export const GET: RequestHandler = async () => {
+	getClient();
+	await refreshCoreMachines();
+	const machines = listMachines()
+		.filter((machine) => machine.enabled && machine.core?.state === 'connected')
+		.map(({ id, label }) => ({ id, label }));
+	return json({ machines }, { headers: { 'cache-control': 'no-store' } });
+};
+
+async function startRemoteAgent(machineId: string, kind: string, cwd: string): Promise<string> {
+	getClient();
+	await refreshCoreMachines();
+	const machine = listMachines().find((entry) => entry.enabled && entry.id === machineId);
+	if (!machine?.core) throw error(400, 'Select a known herdr-core machine');
+	if (machine.core.state !== 'connected') throw error(400, `${machine.label} is not connected`);
+	if (kind === 'omp') throw error(400, 'OMP uses a local startup extension. Select This machine.');
+	const client = await clientFor(machineId);
+	if (!(client instanceof CoreClient) || client.socketPath !== machine.core.socket) {
+		throw error(409, 'The machine changed before the agent could start');
+	}
+	const directory = await remoteFolder({ ...machine, core: machine.core }, cwd);
+	return formatPane(machineId, await client.startAgent(kind, directory));
+}
+
 /** Create a fresh workspace and start a harness in it. */
 export const POST: RequestHandler = async ({ request }) => {
-	const { kind, cwd, label, prompt } = (await request.json()) as {
+	const body = await request.json().catch(() => null);
+	if (!body || typeof body !== 'object' || Array.isArray(body)) {
+		throw error(400, 'Expected a JSON object');
+	}
+	const { kind, cwd, label, prompt, machineId } = body as {
 		kind?: string;
 		cwd?: string;
 		label?: string;
 		prompt?: string;
+		machineId?: string;
 	};
 	if (!kind || !KINDS.has(kind)) throw error(400, `kind must be one of: ${[...KINDS].join(', ')}`);
-	const directory = confinedCwd(cwd);
-	const initialPrompt = typeof prompt === 'string' && prompt.trim() ? prompt : undefined;
-	if (kind === 'omp' && !initialPrompt) {
-		throw error(400, 'OMP needs a first message to start its session');
+	if (cwd !== undefined && (typeof cwd !== 'string' || cwd.includes('\0'))) {
+		throw error(400, 'Folder must be a path');
 	}
+	if (machineId !== undefined && typeof machineId !== 'string') {
+		throw error(400, 'Machine id must be text');
+	}
+	if (label !== undefined && typeof label !== 'string') {
+		throw error(400, 'Label must be text');
+	}
+	const initialPrompt = typeof prompt === 'string' && prompt.trim() ? prompt : undefined;
 
-	const herdr = getClient();
 	let paneId: string | undefined;
 	try {
+		if (machineId) {
+			paneId = await startRemoteAgent(machineId, kind, cwd?.trim() ?? '');
+			if (!(await waitForActiveAgent(paneId))) {
+				// Left running: a slow agent may still be starting in it.
+				throw error(
+					504,
+					`${kind} did not become ready on ${machineId}. It may not be installed there, or may still be starting: check pane ${paneId} before trying again.`
+				);
+			}
+			return json({ ok: true, paneId });
+		}
+		const directory = confinedCwd(cwd);
+		if (kind === 'omp' && !initialPrompt) {
+			throw error(400, 'OMP needs a first message to start its session');
+		}
+		const herdr = getClient();
 		const ompArgs = ['--cwd', directory ?? HOME, '--extension', OMP_STARTUP_EXTENSION];
 		let shell = '';
 		if (herdr instanceof CoreClient) {
