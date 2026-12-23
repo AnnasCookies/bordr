@@ -274,7 +274,7 @@ export const codexAdapter: Adapter = {
 								blocks.push({ kind: 'text', text: '[Image unavailable]' });
 							}
 						} else if (part?.type && TEXT_TYPES.has(part.type) && typeof part.text === 'string') {
-							if (!/^<\/?image>$/i.test(part.text.trim()))
+							if (!/^<\/?image(?:\s[^>]*)?>$/i.test(part.text.trim()))
 								blocks.push({ kind: 'text', text: part.text });
 						}
 					}

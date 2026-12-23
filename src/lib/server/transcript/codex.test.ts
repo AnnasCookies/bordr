@@ -283,7 +283,7 @@ describe('Codex images and answers', () => {
 		const [only, mixed, wrapped] = parse(
 			user(image(src)),
 			user(image(src), { type: 'input_text', text: 'caption' }),
-			user({ type: 'input_text', text: '<image>' }, image(src), {
+			user({ type: 'input_text', text: '<image name=[Image #1] path="/tmp/a.png">' }, image(src), {
 				type: 'input_text',
 				text: '</image>'
 			})

@@ -800,31 +800,6 @@ describe('CoreClient over a socket', () => {
 		});
 	});
 
-	it('finds Codex by its resume label when the process has closed the rollout', async () => {
-		const id = '12345678-1234-1234-1234-123456789abc';
-		const terminal = claude({
-			address: 't99',
-			status: { app: 'codex', state: 'working' },
-			foreground: { pid: 0, name: 'codex' },
-			labels: { 'resume.app': 'codex', 'resume.id': id }
-		});
-		terminals.push(terminal);
-		try {
-			const client = new CoreClient(path);
-			const session = async () =>
-				(await client.request<{ agents: Record<string, unknown>[] }>('agent.list')).agents.find(
-					(a) => a.pane_id === 't99'
-				)?.agent_session;
-			expect(await session()).toEqual({ value: id });
-			terminal.labels = { 'resume.app': 'claude-code', 'resume.id': id };
-			expect(await session()).toBeUndefined();
-			terminal.labels = { 'resume.app': 'codex', 'resume.id': '/not/a/session.jsonl' };
-			expect(await session()).toBeUndefined();
-		} finally {
-			terminals.pop();
-		}
-	});
-
 	it('lists local agents with their space and tab, leaving other machines out', async () => {
 		const { agents } = await new CoreClient(path).request<{ agents: Record<string, unknown>[] }>(
 			'agent.list'

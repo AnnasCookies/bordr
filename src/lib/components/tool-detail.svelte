@@ -48,7 +48,12 @@
 						str(args.description) || str(args.i)
 							? [{ k: 'why', v: str(args.description) || str(args.i) }]
 							: [],
-					code: { text: str(args.command) || str(args.cmd), lang: 'bash' }
+					code: {
+						text: Array.isArray(args.command)
+							? args.command.join(' ')
+							: str(args.command) || str(args.cmd),
+						lang: 'bash'
+					}
 				};
 			case 'read': {
 				const range = [args.offset, args.limit].filter((n) => typeof n === 'number');
