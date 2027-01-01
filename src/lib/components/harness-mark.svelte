@@ -7,10 +7,8 @@
 	 * A harness's own mark, where one exists.
 	 *
 	 * Sized in `em` and filled with `currentColor`, so it drops into the same
-	 * span the glyph used to sit in and keeps that span's size and accent. An
-	 * agent with no brand mark — codex and grok have none to use, pi and omp
-	 * have none at all — falls back to the Nerd Font glyph rather than to
-	 * somebody else's logo.
+	 * span the glyph used to sit in and keeps that span's size and accent.
+	 * Agents without a stored mark fall back to their Nerd Font glyph.
 	 */
 	let { agent = '' }: { agent?: string } = $props();
 
