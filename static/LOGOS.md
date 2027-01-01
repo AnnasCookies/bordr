@@ -1,7 +1,8 @@
 # Harness marks
 
-Baked into `src/lib/harness-logos.ts` by `scripts/build-harness-logos.ts`
-from [simple-icons](https://simpleicons.org) (icon data CC0-1.0).
+The paths in `src/lib/harness-logos.ts` come from
+[Simple Icons](https://simpleicons.org) (icon data CC0-1.0).
+When updating a path by hand, check its source and update the table below.
 
 Each mark remains the trademark of its owner and is used here only to identify
 that tool inside bordr. No endorsement is implied.
