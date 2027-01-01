@@ -8,25 +8,33 @@ import {
 	readlinkSync
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /**
  * herdr-core reports no session id (the TUI's `agent_session`), so bordr
  * finds the transcript from the agent's own process. Linux, this host only.
  *
  * - Claude Code writes `<config>/sessions/<pid>.json` with its `sessionId`.
+ *   `claude attach <id>` only views a background session and writes none; the
+ *   record is that session's own, under another pid.
  * - codex and omp keep their transcript open for appending, and their
  *   adapters take an absolute path, so the open `.jsonl` is the answer.
  * - pi opens it only to write, so it is found by folder and start time.
  * - grok, copilot and agy hold a file that names their session id; see
  *   sessionFromLinks.
  */
-export function sessionForProcess(kind: string, pid: number): string {
+export function sessionForProcess(kind: string, pid: number, foregroundArgv?: string[]): string {
 	if (!Number.isInteger(pid) || pid <= 0) return '';
 	if (kind === 'claude') {
 		const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+		const dir = join(configDir, 'sessions');
+		// An attach viewer writes no record. A record under its reused pid can
+		// belong to a previous process, even when the attachment cannot be resolved.
+		const argv = foregroundArgv?.length ? foregroundArgv : readArgv(pid, '/proc');
+		const command = /^(node|bun|deno)$/.test(basename(argv[0] ?? '')) ? 2 : 1;
+		if (argv[command] === 'attach') return attachedSession(argv[command + 1], dir);
 		try {
-			const record = JSON.parse(readFileSync(join(configDir, 'sessions', `${pid}.json`), 'utf8'));
+			const record = JSON.parse(readFileSync(join(dir, `${pid}.json`), 'utf8'));
 			return typeof record?.sessionId === 'string' ? record.sessionId : '';
 		} catch {
 			return '';
@@ -55,6 +63,33 @@ export function sessionForProcess(kind: string, pid: number): string {
 		return sessionFromLinks(kind, links, sessionHomes(kind), agyLogConversation);
 	}
 	return kind === 'pi' ? piSessionByStart(pid, roots[0]) : '';
+}
+
+/** Match an exact background job or session id. Names can be ambiguous. */
+function attachedSession(id: string | undefined, dir: string): string {
+	if (!id) return '';
+	let match = '';
+	try {
+		for (const name of readdirSync(dir)) {
+			if (!/^\d+\.json$/.test(name)) continue;
+			try {
+				const record = JSON.parse(readFileSync(join(dir, name), 'utf8'));
+				if (record?.kind !== 'bg' || typeof record.sessionId !== 'string' || !record.sessionId)
+					continue;
+				if (record.jobId !== id && record.sessionId !== id) continue;
+				// Abandoned records can survive a crash. Directory order cannot
+				// tell us which conversation the viewer is actually showing.
+				if (match && match !== record.sessionId) return '';
+				match = record.sessionId;
+			} catch {
+				// Half written, or gone since the listing.
+			}
+		}
+	} catch {
+		// No readable records folder.
+		return '';
+	}
+	return match;
 }
 
 /** What a process holds open; [] when it is gone or not ours to read. */

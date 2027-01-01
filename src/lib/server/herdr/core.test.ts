@@ -332,20 +332,55 @@ describe('agent behind the foreground', () => {
 
 describe('sessionForProcess', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'bordr-core-session-'));
-	const before = process.env.CLAUDE_CONFIG_DIR;
-	afterAll(() => {
-		process.env.CLAUDE_CONFIG_DIR = before;
-		rmSync(dir, { recursive: true, force: true });
-	});
-	it("reads Claude Code's own pid record", () => {
-		mkdirSync(join(dir, 'sessions'));
-		writeFileSync(
-			join(dir, 'sessions', '4242.json'),
-			JSON.stringify({ pid: 4242, sessionId: 'abc-123' })
-		);
-		process.env.CLAUDE_CONFIG_DIR = dir;
-		expect(sessionForProcess('claude', 4242)).toBe('abc-123');
-		expect(sessionForProcess('claude', 4243)).toBe('');
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	describe('local Claude sessions', () => {
+		const before = process.env.CLAUDE_CONFIG_DIR;
+		const records = join(dir, 'sessions');
+		const write = (pid: number, record: object) =>
+			writeFileSync(join(records, `${pid}.json`), JSON.stringify(record));
+		const find = (...argv: string[]) => sessionForProcess('claude', 4243, argv);
+
+		beforeAll(() => {
+			mkdirSync(records);
+			process.env.CLAUDE_CONFIG_DIR = dir;
+			write(4242, { pid: 4242, sessionId: 'previous' });
+			writeFileSync(join(records, '49.json'), '{"kind":');
+			write(50, { kind: 'interactive', jobId: '589dbc1f', sessionId: 'ordinary' });
+			write(51, { kind: 'bg', jobId: '589dbc1f', sessionId: '' });
+			write(52, { kind: 'bg', jobId: '589dbc1f', sessionId: 'new-session' });
+			write(53, { kind: 'bg', jobId: 'aaaaaaaa', sessionId: 'first' });
+			write(54, { kind: 'bg', jobId: 'aaaaaaaa', sessionId: 'second' });
+		});
+		afterAll(() => {
+			if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+			else process.env.CLAUDE_CONFIG_DIR = before;
+		});
+
+		it('reads an ordinary Claude process by pid', () => {
+			expect(sessionForProcess('claude', 4242, ['claude'])).toBe('previous');
+			expect(find('claude')).toBe('');
+		});
+
+		it('finds the background session that `claude attach` is showing', () => {
+			expect(find('/opt/claude', 'attach', '589dbc1f')).toBe('new-session');
+			expect(find('claude', 'attach', 'new-session')).toBe('new-session');
+			expect(find('node', '/opt/claude.js', 'attach', '589dbc1f')).toBe('new-session');
+		});
+
+		it('refuses ambiguous, partial or missing ids and unrelated arguments', () => {
+			expect(find('claude', 'attach', 'aaaaaaaa')).toBe('');
+			expect(find('claude', 'attach', '589d')).toBe('');
+			expect(find('claude', 'attach')).toBe('');
+			expect(find('claude', 'attach', 'ordinary')).toBe('');
+			expect(find('claude', '--name', 'attach', '589dbc1f')).toBe('');
+		});
+
+		it('ignores stale records for a reused viewer pid even when lookup fails', () => {
+			const viewer = (id: string) => sessionForProcess('claude', 4242, ['claude', 'attach', id]);
+			expect(viewer('589dbc1f')).toBe('new-session');
+			expect(viewer('aaaaaaaa')).toBe('');
+		});
 	});
 
 	it.skipIf(process.platform !== 'linux')(
