@@ -8,7 +8,7 @@ import {
 	readlinkSync
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /**
  * herdr-core reports no session id (the TUI's `agent_session`), so bordr
@@ -23,15 +23,21 @@ import { join } from 'node:path';
  * - grok, copilot and agy hold a file that names their session id; see
  *   sessionFromLinks.
  */
-export function sessionForProcess(kind: string, pid: number): string {
+export function sessionForProcess(kind: string, pid: number, foregroundArgv?: string[]): string {
 	if (!Number.isInteger(pid) || pid <= 0) return '';
 	if (kind === 'claude') {
 		const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+		const dir = join(configDir, 'sessions');
+		// An attach viewer writes no record. A record under its reused pid can
+		// belong to a previous process, even when the attachment cannot be resolved.
+		const argv = foregroundArgv?.length ? foregroundArgv : readArgv(pid, '/proc');
+		const command = /^(node|bun|deno)$/.test(basename(argv[0] ?? '')) ? 2 : 1;
+		if (argv[command] === 'attach') return attachedSession(argv[command + 1], dir);
 		try {
-			const record = JSON.parse(readFileSync(join(configDir, 'sessions', `${pid}.json`), 'utf8'));
+			const record = JSON.parse(readFileSync(join(dir, `${pid}.json`), 'utf8'));
 			return typeof record?.sessionId === 'string' ? record.sessionId : '';
 		} catch {
-			return attachedSession(readArgv(pid, '/proc'), join(configDir, 'sessions'));
+			return '';
 		}
 	}
 	const roots = transcriptRoots(kind);
@@ -59,32 +65,31 @@ export function sessionForProcess(kind: string, pid: number): string {
 	return kind === 'pi' ? piSessionByStart(pid, roots[0]) : '';
 }
 
-/**
- * The background session `claude attach <id>` is showing, from that session's
- * own record: `jobId` is the id attach takes.
- *
- * shortcut: `claude attach <name>` also works and is not matched, as part of a
- * name can fit several sessions; match names if anyone attaches that way.
- */
-export function attachedSession(argv: string[], dir: string): string {
-	const at = argv.indexOf('attach');
-	const id = at > 0 ? argv[at + 1] : '';
+/** Match an exact background job or session id. Names can be ambiguous. */
+function attachedSession(id: string | undefined, dir: string): string {
 	if (!id) return '';
+	let match = '';
 	try {
 		for (const name of readdirSync(dir)) {
 			if (!/^\d+\.json$/.test(name)) continue;
 			try {
 				const record = JSON.parse(readFileSync(join(dir, name), 'utf8'));
-				if (record?.kind !== 'bg' || typeof record.sessionId !== 'string') continue;
-				if (record.jobId === id || record.sessionId === id) return record.sessionId;
+				if (record?.kind !== 'bg' || typeof record.sessionId !== 'string' || !record.sessionId)
+					continue;
+				if (record.jobId !== id && record.sessionId !== id) continue;
+				// Abandoned records can survive a crash. Directory order cannot
+				// tell us which conversation the viewer is actually showing.
+				if (match && match !== record.sessionId) return '';
+				match = record.sessionId;
 			} catch {
-				// half written, or gone since the listing
+				// Half written, or gone since the listing.
 			}
 		}
 	} catch {
-		// no records folder
+		// No readable records folder.
+		return '';
 	}
-	return '';
+	return match;
 }
 
 /** What a process holds open; [] when it is gone or not ours to read. */

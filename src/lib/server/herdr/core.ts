@@ -573,7 +573,7 @@ export class CoreClient extends HerdrClient {
 			kind && pid
 				? this.prefix
 					? (this.remoteSessions.get(pid)?.value ?? '')
-					: sessionForProcess(kind, pid)
+					: sessionForProcess(kind, pid, t.foreground?.argv)
 				: '';
 		return {
 			pane_id: t.address,
